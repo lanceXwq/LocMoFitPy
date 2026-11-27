@@ -19,4 +19,4 @@ These follow from the language and the callers (see the parity section of `../AG
 
 ## LocMoFit.jl changes not yet ported
 
-None (2026-11-17; the priors were ported as they were made, and merged into both main branches that day).
+- **The blur prior** (LocMoFit.jl, 2026-11-27, branch `blur-prior`): the default prior on `sigma` is `Normal(0, 20)`, a half-normal of |σ| (LocMoFit.jl's `derivations/derivations.qmd`, @eq-halfnormal, and `DESIGN.md`, The blur prior), where LocMoFitPy's is still flat. Porting it is one default in `quantities` and the tests' default priors; until then the two give different losses, and fitted blurs that differ by a few hundredths of a nanometer.
