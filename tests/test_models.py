@@ -5,7 +5,21 @@ import math
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from common import CASES, SPACING, direction, make_data, pose, problem, unit
+from common import (
+    CASES,
+    FOV,
+    SPACING,
+    all_fractions,
+    default_priors,
+    direction,
+    make_data,
+    parts,
+    pose,
+    problem,
+    reference_log_prior,
+    reference_loss,
+    unit,
+)
 
 import locmofitpy as lm
 from locmofitpy.transformations import chart_rotation, rotmat
@@ -116,7 +130,7 @@ def test_composite_points():
 
 
 def test_composites():
-    # names: each component's own names with its number appended, one shared blur, and the weights
+    # names: each component's own names with its number appended (its blur among them), and the weights
     c = lm.Composite(lm.SphericalCap(), lm.Ring(), defaults={"z2": 30})
     theta = c.default_parameters()
     assert tuple(theta) == (
@@ -127,13 +141,14 @@ def test_composites():
         "alpha1",
         "vx1",
         "vy1",
+        "sigma1",
         "x2",
         "y2",
         "z2",
         "r2",
         "vx2",
         "vy2",
-        "sigma",
+        "sigma2",
         "omega2",
     )
     assert (
@@ -144,7 +159,7 @@ def test_composites():
     )
     assert tuple(
         lm.Composite(lm.Ring(), lm.Ring(), lm.Ring()).default_parameters()
-    )[-3:] == ("sigma", "omega2", "omega3")
+    )[-3:] == ("sigma3", "omega2", "omega3")
     # with component 1 at the origin and unrotated, each component's points are its own model's points
     theta = {**theta, "vx2": 0.3, "vy2": -0.1, "x2": 5.0}
     starts = ((0.0, 0.0), (0.5, 1.0))
@@ -225,9 +240,9 @@ def test_fixing():
 
 def test_ties():
     _, _, theta, _ = CASES[2]
-    m = lm.ParameterMap(theta, ("sigma",), (("r2", "r1"),))
+    m = lm.ParameterMap(theta, ("sigma1", "sigma2"), (("r2", "r1"),))
     u = m.free_parameters(theta)
-    assert "r2" not in m.free and "sigma" not in m.free
+    assert "r2" not in m.free and "sigma1" not in m.free
 
     assert m.full_parameters(u) == {
         **theta,
@@ -248,3 +263,33 @@ def test_ties():
     ):
         with pytest.raises(ValueError):
             lm.ParameterMap(theta, *args)
+    # one blur for both rings, σ2 tied to σ1: the loss is the reference likelihood with σ1 for both (LocMoFit.jl's derivations/derivations.qmd, @eq-var-parts with σ₂ = σ₁), and its log prior has one blur term, since a tied quantity's prior is a point mass (as LocMoFit.jl's test)
+    _, model, theta, starts = CASES[2]
+    locs, precs = make_data(model, theta, starts)
+    p, u = problem(
+        model,
+        theta,
+        starts,
+        locs,
+        precs,
+        params={"sigma2": lm.ParamToFit(lm.Tied("sigma1"))},
+    )
+    thp = p.parameter_map.full_parameters(u)
+    assert "sigma2" not in p.parameter_map.free
+    assert thp["sigma2"] == thp["sigma1"] == theta["sigma1"]
+    f = all_fractions(model, thp, True)
+    priors = default_priors(model, True)
+    del priors["sigma2"]
+    assert float(lm.make_loss(p)(u)) == pytest.approx(
+        reference_loss(
+            locs,
+            precs,
+            parts(p, thp, 3),
+            f[1:],
+            [theta["sigma1"]] * 2,
+            f0=f[0],
+            V=FOV**3,
+            logprior=reference_log_prior(model, thp, starts, priors),
+        ),
+        rel=1e-10,
+    )

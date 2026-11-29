@@ -14,7 +14,7 @@ Part of LocMoFitPy, outside SMAPpy's package: SMAPpy scans this folder (`locmofi
 
 **Starting values and priors.** Each model starts from LocMoFitPy's own starting values: estimated from the localizations (in 3D the position, the axis and the shape, in 2D the position) or, where it has no estimate, the model's defaults; every quantity has its default prior and is fitted (no values are held or tied). The model points are generated from the model's default sizes, not from the estimated ones, so that every site has the same number of points and the fits compile once per size class rather than once per estimated size.
 
-**Values.** Each component in the world frame: its position `x`, `y`, `z`, axis angles `theta`, `phi` (radians) and shape (`r`; or `s`, `kappa`, `curvature`, `radius`, `alpha`, `area`), with the component's number appended for a composite (`r1`, `r2`); then `sigma`, `signal_fraction`, the components' shares `w1`, `w2`, …, `loss`, `iterations` and `converged`.
+**Values.** Each component in the world frame: its position `x`, `y`, `z`, axis angles `theta`, `phi` (radians) shape (`r`; or `s`, `kappa`, `curvature`, `radius`, `alpha`, `area`) and blur `sigma`, with the component's number appended for a composite (`r1`, `sigma1`, `r2`, `sigma2`); then `signal_fraction`, the components' shares `w1`, `w2`, …, `loss`, `iterations` and `converged`.
 """
 
 from __future__ import annotations
@@ -212,8 +212,6 @@ def flat_values(result: dict) -> dict[str, float]:
         for name, value in c.items():
             if name not in ("position", "axis"):
                 out[f"{name}{suffix}"] = float(value)
-    # the likelihood depends on sigma only through sigma²
-    out["sigma"] = abs(float(result["parameters"]["sigma"]))
     fraction = result["signal_fraction"]
     out["signal_fraction"] = (
         float("nan") if fraction is None else float(fraction)
@@ -329,7 +327,7 @@ class LocMoFit(Plugin):
     Settings = LocMoFitSettings
     changes_locs = False
     per_region = True
-    version = "3"  # 2: LocMoFitPy's priors on every quantity (2026-11-17); 3: the half-normal prior on the blur (2026-11-29)
+    version = "4"  # 2: LocMoFitPy's priors on every quantity (2026-11-17); 3: the half-normal prior on the blur; 4: a blur per component (both 2026-11-29)
 
     def run(self, ctx: Context, settings: LocMoFitSettings) -> Result:
         global _asked

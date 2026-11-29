@@ -240,9 +240,9 @@ def test_fit_double_ring():
     assert axis_deg(c[1]["axis"], t[1]["axis"]) < 4.688 + 4 * 2.661
     assert abs(r["signal_fraction"] - np.mean(signal)) < 4 * 0.01138
     assert abs(r["weights"][0] - np.mean(component[signal] == 1)) < 4 * 0.03133
-    assert (
-        c[0]["sigma"] == c[1]["sigma"] == abs(r["parameters"]["sigma"])
-    )  # shared
+    assert c[0]["sigma"] == abs(r["parameters"]["sigma1"]) and c[1][
+        "sigma"
+    ] == abs(r["parameters"]["sigma2"])  # each component's own
     assert_parity("double_ring", r)
 
 

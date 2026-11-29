@@ -1,6 +1,6 @@
 """Geometric models (as LocMoFit.jl's models.jl, ring.jl, spcap.jl and composite.jl).
 
-A model only describes a shape: its parameters are not stored in it but in the fitted vector (`ParameterMap`). A simple model defines its shape in its own frame (its reference point, such as a ring's center or a cap's apex, at the origin and its axis along z) and is placed by a pose: the position `x`, `y`, `z` and the tangent-chart coordinates `vx`, `vy` of its axis around a starting axis. A `Composite` places its components in component 1's frame. Every model has a blur `sigma`.
+A model only describes a shape: its parameters are not stored in it but in the fitted vector (`ParameterMap`). A simple model defines its shape in its own frame (its reference point, such as a ring's center or a cap's apex, at the origin and its axis along z) and is placed by a pose: the position `x`, `y`, `z` and the tangent-chart coordinates `vx`, `vy` of its axis around a starting axis. A `Composite` places its components in component 1's frame. Every simple model has its own blur `sigma` (in a composite, each component's: `sigma1`, `sigma2`, …), which the loss combines with the precisions of that model's Gaussians; `blurs(theta)` returns them, one per component.
 """
 
 from __future__ import annotations
@@ -27,10 +27,8 @@ from .unit_models import unit_cap, unit_ring
 
 
 def common_quantities(model, background: bool) -> dict:
-    """The quantities every fit has besides its components': the blur `sigma` and, with a background or several components, the `fractions` of the mixture (the background's parameter `omega0`, if any, then the components' `omega2`, …), each with its default prior: `Normal(0, 20)` on the blur, a half-normal of its magnitude; `Dirichlet(2, 5, …, 5)` on the fractions with a background, `Dirichlet(5)` without."""
-    out: dict[str, tuple[Quantity, Prior]] = {
-        "sigma": (Quantity("size", ("sigma",)), BLUR_PRIOR)
-    }
+    """The quantities every fit has besides its components': with a background or several components, the `fractions` of the mixture (the background's parameter `omega0`, if any, then the components' `omega2`, …), with the default prior `Dirichlet(2, 5, …, 5)` with a background and `Dirichlet(5)` without."""
+    out: dict[str, tuple[Quantity, Prior]] = {}
     K = model.ncomponents()
     names = tuple(f"omega{k}" for k in range(2, K + 1))
     if background:
@@ -64,7 +62,7 @@ class SimpleModel:
         raise NotImplementedError
 
     def component_quantities(self, suffix: str, index: int) -> dict:
-        """The quantities of this model as component `index` of a fit, whose parameter names end in `suffix` ("" for a model fitted alone), each with its default prior: its position, its shape and its axis."""
+        """The quantities of this model as component `index` of a fit, whose parameter names end in `suffix` ("" for a model fitted alone), each with its default prior: its position, its shape, its axis and its blur (`Normal(0, 20)`, a half-normal of its magnitude)."""
         return {
             **{
                 f"{n}{suffix}": (
@@ -77,6 +75,10 @@ class SimpleModel:
             f"axis{suffix}": (
                 Quantity("axis", (f"vx{suffix}", f"vy{suffix}"), index),
                 Flat(),
+            ),
+            f"sigma{suffix}": (
+                Quantity("size", (f"sigma{suffix}",)),
+                BLUR_PRIOR,
             ),
         }
 
@@ -100,8 +102,8 @@ class SimpleModel:
         }
 
     def local_names(self) -> tuple[str, ...]:
-        """The parameter names of the shape and its pose, without the blur."""
-        return ("x", "y", "z", *self.shape_parameters(), "vx", "vy")
+        """The parameter names of the shape, its pose and its blur."""
+        return ("x", "y", "z", *self.shape_parameters(), "vx", "vy", "sigma")
 
     def orientation_names(self) -> tuple[tuple[str, str], ...]:
         """The names under which each component's starting axis (the `axis` of `params`) is kept: `theta`, `phi`, or `thetak`, `phik` for component k."""
@@ -126,6 +128,10 @@ class SimpleModel:
 
     def log_weights(self, theta) -> tuple:
         return (jnp.zeros_like(theta["sigma"]),)
+
+    def blurs(self, theta) -> tuple:
+        """The blur of each component."""
+        return (theta["sigma"],)
 
     def summary(self, unit_model, theta) -> list[dict]:
         """Each component in the world frame: position, axis (as a vector and as `theta`, `phi`), shape summary and blur `sigma` (its magnitude, nm)."""
@@ -223,7 +229,7 @@ class SphericalCap(SimpleModel):
 class Composite:
     """Several simple models fitted together as one structure.
 
-    Component 1 is placed in the world by its pose; every other component is placed by its pose in component 1's frame, so that its position and axis are relative to component 1. Each component's parameters keep their names with the component's number appended (`x1`, `r1`, `x2`, `s2`, `alpha2`, …); the blur `sigma` is shared. Shape parameters are absolute (a ring's radius and a cap's scale in nm): to make two of them equal, tie them (`params={"r2": ParamToFit(Tied("r1"))}` in `run_locmofit`). `defaults` overrides the generated default starting values.
+    Component 1 is placed in the world by its pose; every other component is placed by its pose in component 1's frame, so that its position and axis are relative to component 1. Each component's parameters keep their names with the component's number appended (`x1`, `r1`, `x2`, `s2`, `alpha2`, …), its blur too (`sigma1`, `sigma2`, …), so that a ring can be thicker than a cap; to share one blur, tie them (`params={"sigma2": ParamToFit(Tied("sigma1"))}`). Shape parameters are absolute (a ring's radius and a cap's scale in nm): to make two of them equal, tie them (`params={"r2": ParamToFit(Tied("r1"))}` in `run_locmofit`). `defaults` overrides the generated default starting values.
 
     Component k explains a share wₖ of the signal localizations, with its points averaged on their own. The shares are softmax(0, `omega2`, …, `omegaK`), so `omega2`, …, `omegaK` (log wₖ/w₁) are fitted, with the background's `omega0` among the fractions of the mixture (LocMoFit.jl's derivations/derivations.qmd, @eq-softmax); they start at 0 (equal shares), and holding the `fractions` (`Fixed()`) fixes them.
     """
@@ -244,7 +250,6 @@ class Composite:
         for k, c in enumerate(self.components, start=1):
             d = c.default_parameters()
             theta.update({f"{n}{k}": d[n] for n in c.local_names()})
-        theta["sigma"] = 1.0
         theta.update(
             {f"omega{k}": 0.0 for k in range(2, len(self.components) + 1)}
         )
@@ -294,19 +299,25 @@ class Composite:
     def log_weights(self, theta) -> tuple:
         # log w₁ = 0 and log wₖ/w₁ = omegak, before normalization
         return (
-            jnp.zeros_like(theta["sigma"]),
+            jnp.zeros_like(theta["sigma1"]),
             *(theta[f"omega{k}"] for k in range(2, len(self.components) + 1)),
         )
 
+    def blurs(self, theta) -> tuple:
+        """Each component's blur σₖ."""
+        return tuple(
+            theta[f"sigma{k}"] for k in range(1, len(self.components) + 1)
+        )
+
     def quantities(self, background: bool) -> dict:
-        """Every component's quantities, with its number appended to their names, then the shared ones."""
+        """Every component's quantities, with its number appended to their names (its blur among them), then the fractions."""
         out = {}
         for k, c in enumerate(self.components, start=1):
             out.update(c.component_quantities(str(k), k))
         return {**out, **common_quantities(self, background)}
 
     def summary(self, unit_model, theta) -> list[dict]:
-        """Each component in the world frame, as `SimpleModel.summary`; each reports the shared blur as its `sigma`."""
+        """Each component in the world frame, as `SimpleModel.summary`."""
         p1 = self.component_parameters(theta, 1)
         R1 = np.asarray(chart_rotation(unit_model[0][1], p1["vx"], p1["vy"]))
         t1 = np.array([p1["x"], p1["y"], p1["z"]], dtype=float)
@@ -326,7 +337,7 @@ class Composite:
                 {
                     **pose_summary(tk, Rk[:, 2]),
                     **c.shape_summary(pk),
-                    "sigma": abs(float(theta["sigma"])),
+                    "sigma": abs(float(pk["sigma"])),
                 }
             )
         return out

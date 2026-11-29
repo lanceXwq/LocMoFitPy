@@ -8,6 +8,8 @@ import numpy as np
 import pytest
 from common import (
     CASES,
+    blur_names,
+    blur_values,
     FOV,
     SPACING,
     case_params,
@@ -72,7 +74,7 @@ def test_log_likelihood_float32_far_from_origin():
                         jnp.asarray(x[n : n + 1] + shift, dtype),
                         jnp.asarray(s[n : n + 1], dtype),
                         jnp.asarray(y + shift, dtype),
-                        jnp.asarray(sigma, dtype),
+                        jnp.asarray([sigma], dtype),
                     )
                 )
                 for n in range(10)
@@ -101,10 +103,10 @@ def test_log_likelihood_float32_far_from_origin():
 
 @pytest.mark.parametrize("D", [3, 2])
 def test_log_likelihood_gradient(D):
-    # the closed-form gradient (_ll_bwd) against central differences, as LocMoFit.jl tests likelihood_pass: with respect to the points, sigma, the log fractions of two components and the log of the background's term, in 3D and 2D (where the points' third coordinate has no effect)
+    # the closed-form gradient (_ll_bwd) against central differences, as LocMoFit.jl tests likelihood_pass: with respect to the points, each component's blur, the log fractions of two components and the log of the background's term, in 3D and 2D (where the points' third coordinate has no effect)
     x, y, s = kernel_inputs()
     ranges = (range(0, 8), range(8, 20))
-    sigma, logw = 1.5, np.log([0.24, 0.56])
+    sigma, logw = np.array([1.5, 2.5]), np.log([0.24, 0.56])
     b = math.log(0.2) - 3 * math.log(30.0)
 
     @jax.jit
@@ -121,7 +123,7 @@ def test_log_likelihood_gradient(D):
         )
 
     g = jax.grad(f, argnums=(0, 1, 2, 3))(
-        jnp.asarray(y), sigma, jnp.asarray(logw), b
+        jnp.asarray(y), jnp.asarray(sigma), jnp.asarray(logw), b
     )
     h = 1e-6
 
@@ -147,7 +149,7 @@ def test_log_likelihood_gradient(D):
     assert close(g[0], points)
     if D == 2:
         assert np.all(np.asarray(g[0])[:, 2] == 0)
-    assert close(g[1], fd(1, h))
+    assert close(g[1][0], fd(1, e(2, 0))) and close(g[1][1], fd(1, e(2, 1)))
     assert close(g[2][0], fd(2, e(2, 0))) and close(g[2][1], fd(2, e(2, 1)))
     assert close(g[3], fd(3, h))
 
@@ -164,7 +166,7 @@ def prior_variants(model, background):
         out["fractions flat"] = {"fractions": lm.Flat()}
     out["flat sizes and blur"] = {
         **{k: lm.Flat() for k in names_of(model, ("r", "s"))},
-        "sigma": lm.Flat(),
+        **{k: lm.Flat() for k in blur_names(model)},
     }
     out["every prior"] = every_prior(model)
     return out
@@ -196,7 +198,7 @@ def test_loss_against_reference(case, D, background, variant):
         precs,
         parts(p, thp, D),
         f[1:] if background else f,
-        float(thp["sigma"]),
+        blur_values(model, thp),
         f0=f[0] if background else None,
         V=FOV**D,
         logprior=reference_log_prior(model, thp, starts, used),
@@ -228,7 +230,8 @@ def test_fraction_prior_optimum(alpha):
         r2=r,
         theta2=0.0,
         phi2=0.0,
-        sigma=1.0,
+        sigma1=1.0,
+        sigma2=1.0,
     )
     held = start_params(theta, fixed=tuple(start_params(theta)))
     fit = lm.run_locmofit(
@@ -267,7 +270,7 @@ def test_length_unit(case, D):
         precs / L,
         priors={
             **{k: lm.LogNormal(math.log(50 / L) + 1, 1) for k in sizes},
-            "sigma": lm.Normal(0, 20 / L),
+            **{k: lm.Normal(0, 20 / L) for k in blur_names(model)},
         },
         spacing=SPACING / L,
         fov=FOV / L,
@@ -367,7 +370,8 @@ def test_priors():
             theta2=0.2,
             phi2=-0.7,
         ),
-        "sigma": 2.0,
+        "sigma1": 2.0,
+        "sigma2": 2.0,
     }
     free = ("z2", "s2", "kappa2", "axis2")
     priors = dict(

@@ -30,7 +30,7 @@ def log_likelihood(
 ):
     """Σₙ log(pₙ + eᵇ) over the localizations (the rows of the (N, D) `locs`, with precisions `loc_prec`), or Σₙ log pₙ without a background.
 
-    pₙ is the structure's density at localization n: for each component k, whose model points are the rows `ranges[k]` of `points` (of which the first D columns are used), the mean of the Gaussians around its points with per-axis variances `loc_prec² + sigma²`; the components weighted by `exp(logw)`. In a fit, `logw` are the log fractions of the components and `b` the log of the background's density times its fraction (LocMoFit.jl's derivations/derivations.qmd, @eq-mixture). The squared distances are formed from differences (not expanded), so the result keeps its precision far from the origin, also in float32.
+    pₙ is the structure's density at localization n: for each component k, whose model points are the rows `ranges[k]` of `points` (of which the first D columns are used), the mean of the Gaussians around its points with per-axis variances `loc_prec² + sigma[k]²`, its own blur (`sigma` has one entry per component); the components weighted by `exp(logw)`. In a fit, `logw` are the log fractions of the components and `b` the log of the background's density times its fraction (LocMoFit.jl's derivations/derivations.qmd, @eq-mixture). The squared distances are formed from differences (not expanded), so the result keeps its precision far from the origin, also in float32.
 
     For padded arrays (as `run_locmofit` compiles them, so that sites of similar sizes share one compilation), `loc_weight` (N,) is 1 for a localization and 0 for padding, `point_valid` (M,) marks the real points, and `counts[k]` is component k's number of real points; padding then contributes nothing. Its gradient is in closed form (`_ll_bwd`; LocMoFit.jl's derivations/derivations.qmd, the gradient of the log-likelihood).
     """
@@ -45,7 +45,7 @@ def log_likelihood(
         locs,
         loc_prec,
         points,
-        sigma,
+        jnp.asarray(sigma, dtype),
         jnp.asarray(logw, dtype),
         jnp.asarray(b, dtype),
         loc_weight,
@@ -66,6 +66,12 @@ def _neg_q(locs, h, points, point_valid):
     return jnp.where(point_valid[None, :], neg_q, -jnp.inf)
 
 
+def _variances(loc_prec, sigma):
+    """Each component's variances v = s² + σₖ² (N, K, D), as h = 1/(2v), and its Gaussians' normalization c (N, K)."""
+    v = loc_prec[:, None, :] ** 2 + sigma[None, :, None] ** 2
+    return 1 / (2 * v), -jnp.sum(jnp.log(2 * math.pi * v), axis=2) / 2
+
+
 def _ll_forward(
     locs,
     loc_prec,
@@ -79,20 +85,27 @@ def _ll_forward(
     ranges,
     background,
 ):
-    v = loc_prec**2 + sigma**2  # (N, D)
-    h = 1 / (2 * v)
-    c = (
-        -jnp.sum(jnp.log(2 * math.pi * v), axis=1) / 2
-    )  # the Gaussians' normalization
-    neg_q = _neg_q(locs, h, points, point_valid)
+    h, c = _variances(loc_prec, sigma)
     lse = jnp.stack(
-        [logsumexp(neg_q[:, r.start : r.stop], axis=1) for r in ranges], axis=1
+        [
+            logsumexp(
+                _neg_q(
+                    locs,
+                    h[:, k],
+                    points[r.start : r.stop],
+                    point_valid[r.start : r.stop],
+                ),
+                axis=1,
+            )
+            for k, r in enumerate(ranges)
+        ],
+        axis=1,
     )  # (N, K)
-    t = logw[None, :] - jnp.log(counts)[None, :] + lse
+    t = logw[None, :] - jnp.log(counts)[None, :] + c + lse
     S = logsumexp(t, axis=1)
-    L = jnp.logaddexp(c + S, b) if background else c + S
+    L = jnp.logaddexp(S, b) if background else S
     total = jnp.sum(jnp.where(loc_weight > 0, L, 0))
-    return total, (h, c, lse, t, S, L)
+    return total, (h, lse, t, S, L)
 
 
 @functools.partial(jax.custom_vjp, nondiff_argnums=(9, 10))
@@ -163,7 +176,7 @@ def _ll_fwd(
 
 
 def _ll_bwd(ranges, background, saved, gbar):
-    """The gradient with respect to the points, σ, the components' log fractions and the background's log term, from the shares of LocMoFit.jl's derivations/derivations.qmd: rₙ (the localization is signal), q_nk (it comes from component k) and the weights of the points within each component. The exponents are recomputed rather than kept from the forward pass, and the gradient with respect to the points is two matrix products on coordinates centered at the localizations' mean (exact up to rounding of that size); the one with respect to the variances keeps the differences."""
+    """The gradient with respect to the points, each component's blur σₖ, the components' log fractions and the background's log term, from the shares of LocMoFit.jl's derivations/derivations.qmd: rₙ (the localization is signal), q_nk (it comes from component k) and the weights of the points within each component. The exponents are recomputed rather than kept from the forward pass, and the gradient with respect to each component's points is two matrix products on coordinates centered at the localizations' mean (exact up to rounding of that size); the one with respect to the variances keeps the differences."""
     (
         locs,
         loc_prec,
@@ -172,49 +185,44 @@ def _ll_bwd(ranges, background, saved, gbar):
         loc_weight,
         point_valid,
         counts,
-        (h, c, lse, t, S, L),
+        (h, lse, t, S, L),
     ) = saved
     D = locs.shape[1]
     wt = (loc_weight > 0).astype(locs.dtype)
-    rho = jnp.exp(c + S - L) if background else jnp.ones_like(S)
-    r = wt * rho  # (N,)
-    g = r[:, None] * jnp.exp(
-        t - S[:, None]
-    )  # (N, K): ∂L/∂ each component's log-sum-exp
-    neg_q = _neg_q(locs, h, points, point_valid)
-    A = jnp.concatenate(
-        [
-            g[:, k, None]
-            * jnp.exp(neg_q[:, rg.start : rg.stop] - lse[:, k, None])
-            for k, rg in enumerate(ranges)
-        ],
-        axis=1,
-    )  # (N, M)
+    rho = jnp.exp(S - L) if background else jnp.ones_like(S)
+    # (N, K): ∂L/∂ each component's t, its log-sum-exp and its normalization c
+    g = wt[:, None] * jnp.exp(t - L[:, None])
     center = jnp.mean(locs, axis=0)
-    xc, yc = locs - center, points[:, :D] - center
-    d_points = 2 * (
-        A.T @ (h * xc) - yc * (A.T @ h)
-    )  # Σₙ A_nm 2h_nd (x_nd − y_md)
+    xc = locs - center
+    d_points, d_sigma = [], []
+    for k, rg in enumerate(ranges):
+        hk, Y = h[:, k], points[rg.start : rg.stop]
+        neg_q = _neg_q(locs, hk, Y, point_valid[rg.start : rg.stop])
+        A = g[:, k, None] * jnp.exp(neg_q - lse[:, k, None])  # (N, Mₖ)
+        # Σₙ A_nm 2h_nkd (x_nd − y_md)
+        d_points.append(
+            2 * (A.T @ (hk * xc) - (Y[:, :D] - center) * (A.T @ hk))
+        )
+        d_h = -jnp.stack(
+            [
+                jnp.sum(A * (locs[:, d, None] - Y[None, :, d]) ** 2, axis=1)
+                for d in range(D)
+            ],
+            axis=1,
+        )
+        # vₖ = s² + σₖ² enters cₖ (∂c/∂v = -h) and hₖ (∂h/∂v = -2h²)
+        d_v = -g[:, k, None] * hk - 2 * hk**2 * d_h
+        d_sigma.append(2 * sigma[k] * jnp.sum(d_v))
     d_points = jnp.concatenate(
         [
-            d_points,
+            jnp.concatenate(d_points, axis=0),
             jnp.zeros((points.shape[0], points.shape[1] - D), points.dtype),
         ],
         axis=1,
     )
-    d_h = -jnp.stack(
-        [
-            jnp.sum(A * (locs[:, d, None] - points[None, :, d]) ** 2, axis=1)
-            for d in range(D)
-        ],
-        axis=1,
-    )
-    d_v = (
-        -r[:, None] * h - 2 * h**2 * d_h
-    )  # v = s² + σ² enters c (∂c/∂v = -h) and h (∂h/∂v = -2h²)
-    d_sigma = 2 * sigma * jnp.sum(d_v)
+    d_sigma = jnp.stack(d_sigma)
     d_logw = jnp.sum(g, axis=0)
-    d_b = jnp.sum(wt * (1 - rho)) if background else jnp.zeros_like(sigma)
+    d_b = jnp.sum(wt * (1 - rho)) if background else jnp.zeros((), locs.dtype)
     zero = jnp.zeros_like
     return (
         zero(locs),
@@ -310,7 +318,7 @@ def loss_value(u, data: FitData, static: FitStatic):
         data.loc_prec,
         points,
         ranges,
-        theta["sigma"],
+        jnp.stack(model.blurs(theta)),
         lw - lse,
         b,
         static.background,

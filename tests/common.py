@@ -94,7 +94,8 @@ CASES = (
             r2=55.0,
             vx2=0.05,
             vy2=0.08,
-            sigma=2.0,
+            sigma1=2.0,
+            sigma2=3.5,
         ),
         ((0.4, 1.1), (0.2, -0.7)),
     ),
@@ -115,7 +116,8 @@ CASES = (
             alpha2=1.0,
             vx2=0.05,
             vy2=0.08,
-            sigma=2.0,
+            sigma1=2.0,
+            sigma2=3.5,
         ),
         ((0.4, 1.1), (0.2, -0.7)),
     ),
@@ -244,13 +246,13 @@ def problem(
 
 
 def reference_loss(locs, precs, Ys, w, sigma, f0=None, V=1.0, logprior=0.0):
-    """The posterior of LocMoFit.jl's derivations/derivations.qmd with plain loops: per localization, the mean of the Gaussian densities over each component's points (variances precision² + σ²), the components weighted by their fractions w, mixed with a uniform background of density 1/V at fraction f0 (None: no background); minus the log posterior with the log prior `logprior`, per localization."""
+    """The posterior of LocMoFit.jl's derivations/derivations.qmd with plain loops: per localization, the mean of the Gaussian densities over each component's points (variances precision² + σₖ², with `sigma[k]` component k's blur, @eq-var-parts), the components weighted by their fractions w, mixed with a uniform background of density 1/V at fraction f0 (None: no background); minus the log posterior with the log prior `logprior`, per localization."""
     N, D = locs.shape
     total = 0.0
     for n in range(N):
-        v = precs[n] ** 2 + sigma**2
 
-        def density(y):
+        def density(y, k):
+            v = precs[n] ** 2 + sigma[k] ** 2
             return math.prod(
                 math.exp(-((locs[n, d] - y[d]) ** 2) / (2 * v[d]))
                 / math.sqrt(2 * math.pi * v[d])
@@ -258,7 +260,8 @@ def reference_loss(locs, precs, Ys, w, sigma, f0=None, V=1.0, logprior=0.0):
             )
 
         ps = sum(
-            w[k] * np.mean([density(y) for y in Y]) for k, Y in enumerate(Ys)
+            w[k] * np.mean([density(y, k) for y in Y])
+            for k, Y in enumerate(Ys)
         )
         total += math.log(ps if f0 is None else ps + f0 / V)
     return -(total + logprior) / N
@@ -276,13 +279,24 @@ def names_of(model, of):
     return tuple(n for n in own if n in of)
 
 
+def blur_names(model):
+    """The names of a model's blurs: `sigma`, or one per component of a composite."""
+    if isinstance(model, lm.Composite):
+        return tuple(f"sigma{k}" for k in range(1, model.ncomponents() + 1))
+    return ("sigma",)
+
+
+def blur_values(model, theta):
+    return [float(theta[k]) for k in blur_names(model)]
+
+
 def default_priors(model, background):
-    """The default priors as `run_locmofit` documents them: a log-normal most probable at 50 nm (median 50e nm), with logarithmic spread 1, on every ring's radius and cap's scale, a half-normal with scale 20 nm on the blur, Dirichlet(2, 5, …, 5) on the fractions with a background and Dirichlet(5) on a composite's without, and flat otherwise."""
+    """The default priors as `run_locmofit` documents them: a log-normal most probable at 50 nm (median 50e nm), with logarithmic spread 1, on every ring's radius and cap's scale, a half-normal with scale 20 nm on every blur, Dirichlet(2, 5, …, 5) on the fractions with a background and Dirichlet(5) on a composite's without, and flat otherwise."""
     out = {
         k: lm.LogNormal(math.log(50) + 1, 1)
         for k in names_of(model, ("r", "s"))
     }
-    out["sigma"] = lm.Normal(0, 20)
+    out.update({k: lm.Normal(0, 20) for k in blur_names(model)})
     K = model.ncomponents()
     if background:
         out["fractions"] = lm.Dirichlet(2, *(5,) * K)
@@ -292,7 +306,7 @@ def default_priors(model, background):
 
 
 def every_prior(model):
-    """Every kind of prior that is flat by default, on the case's model: a normal density on the height (z, or z2 in component 1's frame), on κ′ and, centered at 0, on the blur; a log-normal on the sizes, and on every axis a Watson density or, on a composite's first axis, a Bingham density (on the second, a girdle)."""
+    """Every kind of prior that is flat by default, on the case's model: a normal density on the height (z, or z2 in component 1's frame), on κ′ and, centered at 0, on every blur; a log-normal on the sizes, and on every axis a Watson density or, on a composite's first axis, a Bingham density (on the second, a girdle)."""
     composite = isinstance(model, lm.Composite)
     out = {"z2": lm.Normal(70, 15)} if composite else {"z": lm.Normal(2, 4)}
     out.update(
@@ -302,7 +316,7 @@ def every_prior(model):
         }
     )
     out.update({k: lm.Normal(0.3, 0.2) for k in names_of(model, ("kappa",))})
-    out["sigma"] = lm.Normal(0, 10)
+    out.update({k: lm.Normal(0, 10) for k in blur_names(model)})
     if composite:
         out["axis1"] = lm.Bingham(
             lm.Watson(0.5, 1.0, 3.0), lm.Watson(0.5 + math.pi / 2, 1.0, -2.0)
@@ -406,7 +420,7 @@ def tutorial(case, D):
 
 
 def moved(p):
-    """The benchmark's moved start: positions +5 nm, sizes ×1.15 (a cap's κ′ ×0.85), starting axes moved by 0.15 rad in theta and phi, blur 2 nm, and the default fractions: a background fraction of 0.1 and equal shares (ω₀ = log(f₀/f₁) with f₁ = 0.9/K for K components); as LocMoFit.jl's test/tutorial.jl."""
+    """The benchmark's moved start: positions +5 nm, sizes ×1.15 (a cap's κ′ ×0.85), starting axes moved by 0.15 rad in theta and phi, every blur 2 nm, and the default fractions: a background fraction of 0.1 and equal shares (ω₀ = log(f₀/f₁) with f₁ = 0.9/K for K components); as LocMoFit.jl's test/tutorial.jl."""
     n_components = 2 if "omega2" in p else 1
     out = {}
     for k, v in p.items():
@@ -418,7 +432,7 @@ def moved(p):
             v = 2 * math.asin(0.85 * math.sin(v / 2))
         elif k in ("theta", "phi", "theta1", "phi1", "theta2", "phi2"):
             v = v + 0.15
-        elif k == "sigma":
+        elif k in ("sigma", "sigma1", "sigma2"):
             v = 2.0
         elif k == "omega0":
             v = math.log(n_components / 9)
