@@ -153,7 +153,7 @@ def test_log_likelihood_gradient(D):
 
 
 def prior_variants(model, background):
-    """The priors of each variant of the reference test that applies to the model: the defaults, the fractions' default replaced (by a symmetric Dirichlet, by one with an alpha for each fraction, and by a flat density; the fractions need a background or a composite), flat sizes, and every other quantity with a prior."""
+    """The priors of each variant of the reference test that applies to the model: the defaults, the fractions' default replaced (by a symmetric Dirichlet, by one with an alpha for each fraction, and by a flat density; the fractions need a background or a composite), flat sizes and blur, and every other quantity with a prior."""
     out = {"default": {}}
     n = background + model.ncomponents()
     if background or isinstance(model, lm.Composite):
@@ -162,7 +162,10 @@ def prior_variants(model, background):
             "fractions": lm.Dirichlet(*(1.5 + np.arange(1, n + 1)))
         }
         out["fractions flat"] = {"fractions": lm.Flat()}
-    out["flat sizes"] = {k: lm.Flat() for k in names_of(model, ("r", "s"))}
+    out["flat sizes and blur"] = {
+        **{k: lm.Flat() for k in names_of(model, ("r", "s"))},
+        "sigma": lm.Flat(),
+    }
     out["every prior"] = every_prior(model)
     return out
 
@@ -178,7 +181,7 @@ VARIANTS = [
 
 @pytest.mark.parametrize("case, D, background, variant", VARIANTS)
 def test_loss_against_reference(case, D, background, variant):
-    # the posterior with its default priors, then with each default replaced (the fractions', and flat sizes) and with every other quantity given a prior, as LocMoFit.jl's test; the log prior does not depend on D, so in 2D only the defaults
+    # the posterior with its default priors, then with each default replaced (the fractions', and flat sizes and blur) and with every other quantity given a prior, as LocMoFit.jl's test; the log prior does not depend on D, so in 2D only the defaults
     _, model, theta, starts = CASES[case]
     priors = prior_variants(model, background)[variant]
     locs, precs = make_data(model, theta, starts, D=D)
@@ -249,7 +252,7 @@ def test_fraction_prior_optimum(alpha):
 @pytest.mark.parametrize("case", range(len(CASES)))
 @pytest.mark.parametrize("D", [3, 2])
 def test_length_unit(case, D):
-    # every length divided by L (positions, radii, scales, the blur, the spacing, and the log-normal priors' medians): the posterior's geometry is the same, and the loss (minus the log posterior per localization) drops by (D + J/N)·log L exactly, with J log-normal priors (LocMoFit.jl's derivations/derivations.qmd, @eq-units-priors)
+    # every length divided by L (positions, radii, scales, the blur, the spacing, the log-normal priors' medians and the blur prior's scale): the posterior's geometry is the same, and the loss (minus the log posterior per localization) drops by (D + J/N)·log L exactly, with J log-normal priors (LocMoFit.jl's derivations/derivations.qmd, @eq-units-priors); the normal density on the blur keeps its value
     L = 2.5
     _, model, theta, starts = CASES[case]
     scaled = {k: v / L if k[0] in "xyzrs" else v for k, v in theta.items()}
@@ -262,7 +265,10 @@ def test_length_unit(case, D):
         starts,
         locs / L,
         precs / L,
-        priors={k: lm.LogNormal(math.log(50 / L) + 1, 1) for k in sizes},
+        priors={
+            **{k: lm.LogNormal(math.log(50 / L) + 1, 1) for k in sizes},
+            "sigma": lm.Normal(0, 20 / L),
+        },
         spacing=SPACING / L,
         fov=FOV / L,
     )

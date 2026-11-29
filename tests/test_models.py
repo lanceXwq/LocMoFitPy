@@ -207,10 +207,13 @@ def test_fixing():
     assert m.full_parameters(u) == theta
     u[m.free.index("r")] = 45.0
     assert m.full_parameters(u) == {**theta, "r": 45.0}
+    # held at the same values, the loss is that of the free fit, whose priors on z and σ are flat (a held quantity's prior is a point mass, with no term in the loss)
     pf, uf = problem(model, theta, starts, locs, precs, fixed=("z", "sigma"))
     uf = uf.at[pf.parameter_map.free.index("r")].set(45.0)
     p45, u45 = problem(model, {**theta, "r": 45.0}, starts, locs, precs)
-    p0, _ = problem(model, theta, starts, locs, precs)
+    p0, _ = problem(
+        model, theta, starts, locs, precs, priors={"sigma": lm.Flat()}
+    )
     assert float(lm.make_loss(pf)(uf)) == pytest.approx(
         float(lm.make_loss(p0)(u45))
     )

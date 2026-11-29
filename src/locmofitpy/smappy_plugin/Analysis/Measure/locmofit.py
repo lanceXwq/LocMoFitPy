@@ -329,7 +329,7 @@ class LocMoFit(Plugin):
     Settings = LocMoFitSettings
     changes_locs = False
     per_region = True
-    version = "2"  # 2: LocMoFitPy's priors on every quantity (2026-11-17)
+    version = "3"  # 2: LocMoFitPy's priors on every quantity (2026-11-17); 3: the half-normal prior on the blur (2026-11-29)
 
     def run(self, ctx: Context, settings: LocMoFitSettings) -> Result:
         global _asked

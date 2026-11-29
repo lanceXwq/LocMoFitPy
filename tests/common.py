@@ -277,11 +277,12 @@ def names_of(model, of):
 
 
 def default_priors(model, background):
-    """The default priors as `run_locmofit` documents them: a log-normal most probable at 50 nm (median 50e nm), with logarithmic spread 1, on every ring's radius and cap's scale, Dirichlet(2, 5, …, 5) on the fractions with a background and Dirichlet(5) on a composite's without, and flat otherwise."""
+    """The default priors as `run_locmofit` documents them: a log-normal most probable at 50 nm (median 50e nm), with logarithmic spread 1, on every ring's radius and cap's scale, a half-normal with scale 20 nm on the blur, Dirichlet(2, 5, …, 5) on the fractions with a background and Dirichlet(5) on a composite's without, and flat otherwise."""
     out = {
         k: lm.LogNormal(math.log(50) + 1, 1)
         for k in names_of(model, ("r", "s"))
     }
+    out["sigma"] = lm.Normal(0, 20)
     K = model.ncomponents()
     if background:
         out["fractions"] = lm.Dirichlet(2, *(5,) * K)

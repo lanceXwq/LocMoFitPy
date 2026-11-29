@@ -130,6 +130,8 @@ class Quantity:
 
 
 SIZE_PRIOR = LogNormal(math.log(50.0) + 1, 1.0)
+# the default prior on the blur: half-normal, 95% of it below 39 nm, so that no component's blur can grow until it spreads over the field of view
+BLUR_PRIOR = Normal(0.0, 20.0)
 # the default Dirichlet's alpha for the background's fraction and for each component's
 BACKGROUND_ALPHA = 2.0
 COMPONENT_ALPHA = 5.0

@@ -14,6 +14,7 @@ import numpy as np
 from .parameters import apply_init
 from .priors import (
     BACKGROUND_ALPHA,
+    BLUR_PRIOR,
     COMPONENT_ALPHA,
     Dirichlet,
     SIZE_PRIOR,
@@ -26,9 +27,9 @@ from .unit_models import unit_cap, unit_ring
 
 
 def common_quantities(model, background: bool) -> dict:
-    """The quantities every fit has besides its components': the blur `sigma` and, with a background or several components, the `fractions` of the mixture (the background's parameter `omega0`, if any, then the components' `omega2`, …), each with its default prior: `Dirichlet(2, 5, …, 5)` with a background, `Dirichlet(5)` without."""
+    """The quantities every fit has besides its components': the blur `sigma` and, with a background or several components, the `fractions` of the mixture (the background's parameter `omega0`, if any, then the components' `omega2`, …), each with its default prior: `Normal(0, 20)` on the blur, a half-normal of its magnitude; `Dirichlet(2, 5, …, 5)` on the fractions with a background, `Dirichlet(5)` without."""
     out: dict[str, tuple[Quantity, Prior]] = {
-        "sigma": (Quantity("size", ("sigma",)), Flat())
+        "sigma": (Quantity("size", ("sigma",)), BLUR_PRIOR)
     }
     K = model.ncomponents()
     names = tuple(f"omega{k}" for k in range(2, K + 1))
