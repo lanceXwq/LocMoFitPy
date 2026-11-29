@@ -127,7 +127,7 @@ class SimpleModel:
         return (jnp.zeros_like(theta["sigma"]),)
 
     def summary(self, unit_model, theta) -> list[dict]:
-        """Each component in the world frame: position, axis (as a vector and as `theta`, `phi`) and shape summary."""
+        """Each component in the world frame: position, axis (as a vector and as `theta`, `phi`), shape summary and blur `sigma` (its magnitude, nm)."""
         R = np.asarray(
             chart_rotation(unit_model[0][1], theta["vx"], theta["vy"])
         )
@@ -136,6 +136,7 @@ class SimpleModel:
             {
                 **pose_summary(position, R[:, 2]),
                 **self.shape_summary(theta),
+                "sigma": abs(float(theta["sigma"])),
             }
         ]
 
@@ -304,6 +305,7 @@ class Composite:
         return {**out, **common_quantities(self, background)}
 
     def summary(self, unit_model, theta) -> list[dict]:
+        """Each component in the world frame, as `SimpleModel.summary`; each reports the shared blur as its `sigma`."""
         p1 = self.component_parameters(theta, 1)
         R1 = np.asarray(chart_rotation(unit_model[0][1], p1["vx"], p1["vy"]))
         t1 = np.array([p1["x"], p1["y"], p1["z"]], dtype=float)
@@ -319,7 +321,13 @@ class Composite:
                 tk = t1 + R1 @ np.array(
                     [pk["x"], pk["y"], pk["z"]], dtype=float
                 )
-            out.append({**pose_summary(tk, Rk[:, 2]), **c.shape_summary(pk)})
+            out.append(
+                {
+                    **pose_summary(tk, Rk[:, 2]),
+                    **c.shape_summary(pk),
+                    "sigma": abs(float(theta["sigma"])),
+                }
+            )
         return out
 
 
