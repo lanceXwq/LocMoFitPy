@@ -16,6 +16,8 @@ LocMoFitPy follows LocMoFit.jl: a change is made there first and ported here (`J
 2. **SMAPpy plugin: build a model in the interface** by composing components, not only by choosing from `Ring`, `SphericalCap`, `DoubleRing` and `SpCapRing` (`Composite` already exists in code).
 3. **SMAPpy plugin: start from an earlier step's fit** of the same ROI.
 4. **SMAPpy plugin: the result summary.** *Show result* after a run over many ROIs says only how many ROIs and steps ran; decide what it should show (likely a change in SMAPpy).
+5. **Ship LocMoFitPy with SMAPpy,** so that installing SMAPpy installs LocMoFitPy and its plugin, instead of installing it into SMAPpy's Python by hand and running `python -m locmofitpy.smappy_setup`. To decide with SMAPpy's maintainers (a change in SMAPpy): a dependency or an optional extra, how JAX enters SMAPpy's environment, and how it is updated (released versions rather than the plugin's install of the head of `main`).
+6. **Usable by biologists, new structures included.** Consider how biologists can best use LocMoFitPy, including when they want to introduce a structure of their own: for example a description file of the structure (its components, their sizes and spacings, which quantities are equal or held, its priors) from which the code works out which functions to call, which constraints to use and how many stages to fit in. Related: LocMoFit.jl's TODO, Extensibility 1 (structures named for biology: a model, its default priors and its staged fit plan) and Accuracy 3 (how many stages a fit needs, and what each holds).
 
 ## Minor
 
