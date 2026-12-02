@@ -12,7 +12,9 @@ Part of LocMoFitPy, outside SMAPpy's package: SMAPpy scans this folder (`locmofi
 
 **The field of view.** The background is uniform over the field of view, so its volume enters the likelihood. It is what the localizations were cut to: in a run per ROI the ROI, and on the view the ROI drawn on it and, while plugins use the slab, the 3D view's slab. Its area is the ROI's, else the slab's footprint; in 3D times a depth: *depth*, or for 0 the slab's thickness, else the ROI's size, as SMAP's LocMoFit takes its height. With neither (a cluster, or the view uncut), LocMoFitPy's default, the localizations' bounding box.
 
-**Starting values and priors.** Each model starts from LocMoFitPy's own starting values: estimated from the localizations (in 3D the position, the axis and the shape, in 2D the position) or, where it has no estimate, the model's defaults; every quantity has its default prior and is fitted (no values are held or tied). The model points are generated from the model's default sizes, not from the estimated ones, so that every site has the same number of points and the fits compile once per size class rather than once per estimated size.
+**Starting values and priors.** Each model starts from LocMoFitPy's own starting values: estimated from the localizations (in 3D the position, the axis and the shape, in 2D the position) or, where it has no estimate, the model's defaults; every quantity has its default prior and is fitted (no values are held or tied). In 2D, in an ROI whose angle has been set (by hand, from its `direction` line, or by a method: the ROI's own frame, `SiteFrame`), the axis starts in the image plane along the frame's −y, 90° clockwise from the ROI's angle in `x_nm`, `y_nm` (counterclockwise on the screen, where y points down): a line drawn along the membrane puts the cell's side there, as SMAP's LocMoFit fits of yeast endocytic sites take it (the ring at +y′, the cap toward −y′). A cap's axis points toward its apex (LocMoFitPy's default priors on a cap's κ′ and on `SpCapRing`'s `z2` state that convention), so for `SpCapRing` the line's side decides where the cap is sought: reverse the line in the ROI manager to turn it over. An ROI's angle says the site is seen from the side, so the axis is also held near the image plane, by the Watson girdle `Watson(0, 0, -1000)` (its tilt out of the plane with SD ≈ 1.3°), as the yeast fits hold it: a 2D projection hardly determines that tilt, and without it the axis turned out of the plane by up to 88° and 9 of the 20 yeast LateSites fits stopped at the iteration limit, against 3 with it (LocMoFitPy's DESIGN.md). Its turn within the plane stays free. Elsewhere (3D, an ROI never turned, a cluster, the view) the axis is estimated in 3D and starts along z in 2D. The model points are generated from the model's default sizes, not from the estimated ones, so that every site has the same number of points and the fits compile once per size class rather than once per estimated size.
+
+**Protocol.** *one fit* fits the model once, as above. *staged (yeast LateSites)* repeats, for a `SpCapRing` in 2D in an ROI whose angle has been set, the staged fits of Pallavi's yeast LateSites (LocMoFit.jl's DESIGN.md, The cap's priors): the ring starts 62.5 nm from the ROI's center on the far side from the cell, the cap's apex 182.5 nm along the axis, coaxial with the ring throughout, the axis held in the image plane and its turn to about 25° (a Bingham density); stage 1 holds the cap as a 40 nm half-sphere and ties the two blurs, stage 2 frees the cap's shape (its size under a log-normal most probable at a 40 nm half-sphere's), stage 3 the blurs, each from the previous fit (`yeast_staged`). The fixed start assumes ROIs drawn as those were: centered on the site, the membrane band about 60 nm from the center. Its values are the last stage's, `iterations` the three stages' sum and `converged` the last stage's.
 
 **Values.** Each component in the world frame: its position `x`, `y`, `z`, axis angles `theta`, `phi` (radians) shape (`r`; or `s`, `kappa`, `curvature`, `radius`, `alpha`, `area`) and blur `sigma`, with the component's number appended for a composite (`r1`, `sigma1`, `r2`, `sigma2`); then `signal_fraction`, the components' shares `w1`, `w2`, …, `loss`, `iterations` and `converged`.
 """
@@ -27,6 +29,7 @@ import subprocess
 import urllib.request
 from dataclasses import dataclass
 from importlib import metadata
+from typing import Any
 
 import numpy as np
 from smappy import updates
@@ -44,6 +47,18 @@ HEAD = f"https://api.github.com/repos/lanceXwq/LocMoFitPy/commits/{BRANCH}"
 MISSING = f"LocMoFit needs LocMoFitPy: install it into SMAPpy's Python from git+{REPOSITORY}"
 _asked = False  # whether this session has asked GitHub yet
 JAX_CACHE = "locmofit_jax_cache"  # a folder in SMAPpy's configuration folder
+PROTOCOLS = ["one fit", "staged (yeast LateSites)"]
+# the staged protocol of the yeast LateSites fits (../results/LocMoFit.jl/cap_curvature_prior_2026-12-02/fit.jl, staged): a fixed start in the site frame, the cap's size as a 40 nm half-sphere's
+YEAST_RING = (
+    0.0,
+    62.5,
+)  # the ring's start (nm) in the ROI's frame (`SiteFrame`), on the far side of the ROI's center from the cell
+YEAST_Z2 = 182.5  # the cap's apex along the axis from the ring (nm)
+YEAST_S2 = 40 / math.sqrt(2)  # the cap's s of a half-sphere of radius 40 nm
+YEAST_TURN = (
+    1 / (2 * math.radians(25) ** 2)
+)  # the Watson kappa that holds the axis's turn within the plane to about 25 degrees (SD)
+IN_PLANE = -1000.0  # the Watson girdle's kappa on an axis started from the ROI's angle: its tilt out of the image plane has SD 1/sqrt(2000) rad, about 1.3 degrees
 
 
 def installed_source() -> tuple[bool, str | None, bool]:
@@ -190,6 +205,17 @@ def field_of_view(
     return area * size
 
 
+def site_axis(ctx: Context, dimensions: int) -> tuple[float, float] | None:
+    """The starting axis `(theta, phi)` (radians) of a 2D fit in an ROI whose angle has been set: in the image plane, along the ROI's frame's −y, 90° clockwise from its angle in `x_nm`, `y_nm`; the fit holds it near that plane (`IN_PLANE`). None in 3D, outside an ROI of the ROI manager, and in an ROI never turned, whose angle 0 says nothing about the structure."""
+    if dimensions != 2 or ctx.frame is None or ctx.region_id is None:
+        return None
+    project = ctx.rois
+    roi = None if project is None else project.rois.get(ctx.region_id)
+    if roi is None or not roi.source("angle"):
+        return None
+    return math.pi / 2, math.radians(ctx.frame.angle - 90.0)
+
+
 def point_values(model: str) -> dict[str, float]:
     """The sizes the model points are generated from (LocMoFitPy's `point_params`): the model's default radii and scales (`r`, `s`, `r1`, `s2`, …)."""
     from locmofitpy import get_model
@@ -270,6 +296,80 @@ def figure(positions: np.ndarray, points: np.ndarray) -> Plot:
     return Plot(draw, panels=2, size=(8.4, 4.0))
 
 
+def yeast_staged(
+    lmf, positions, precisions, frame, axis, **options
+) -> tuple[dict, list[dict]]:
+    """The staged protocol of the yeast LateSites fits (LocMoFit.jl's DESIGN.md, The cap's priors; `../results/LocMoFit.jl/cap_curvature_prior_2026-12-02/fit.jl`, staged), for a `SpCapRing` in 2D: the ring starts at `YEAST_RING` in the ROI's frame `frame` with the axis `axis` (along the frame's −y) under a Bingham density that holds it in the image plane and its turn to about 25°, the cap `YEAST_Z2` along it, coaxial with the ring throughout; stage 1 holds the cap as a 40 nm half-sphere and ties the blurs, stage 2 frees the cap's shape (its `s2` under a log-normal with its mode at `YEAST_S2` and spread 0.2), stage 3 the blurs. Each stage starts from the previous one's fit, the cap's shape again from the half-sphere. `lmf` is the `locmofitpy` module, `options` go to every `run_locmofit`. The last stage's result and all three."""
+    P, F = lmf.ParamToFit, lmf.Fixed()
+    theta, phi = axis
+    axis_prior = lmf.Bingham(
+        lmf.Watson(0.0, 0.0, IN_PLANE), lmf.Watson(theta, phi, YEAST_TURN)
+    )
+    size_prior = lmf.LogNormal(math.log(YEAST_S2) + 0.2**2, 0.2)
+    kappa0 = 1 / math.sqrt(2)
+    coaxial = {"x2": P(0.0, F), "y2": P(0.0, F), "axis2": P((0.0, 0.0), F)}
+    x, y = frame.to_data(np.array(YEAST_RING))
+    first = {
+        "x1": P(float(x)),
+        "y1": P(float(y)),
+        "axis1": P(axis, axis_prior),
+        "z2": P(YEAST_Z2),
+        **coaxial,
+        "s2": P(YEAST_S2, F),
+        "kappa2": P(kappa0, F),
+        "sigma2": P(lmf.Tied("sigma1")),
+    }
+
+    def later(fit: dict, tied: bool) -> dict:
+        t, ring = fit["parameters"], fit["components"][0]
+        signal, shares = fit["signal_fraction"], fit["weights"]
+        sigma2 = P(lmf.Tied("sigma1")) if tied else P(abs(float(t["sigma2"])))
+        return {
+            "x1": P(float(t["x1"])),
+            "y1": P(float(t["y1"])),
+            "z1": P(float(t["z1"])),
+            "r1": P(abs(float(t["r1"]))),
+            "axis1": P((float(ring["theta"]), float(ring["phi"])), axis_prior),
+            "z2": P(float(t["z2"])),
+            **coaxial,
+            "sigma1": P(abs(float(t["sigma1"]))),
+            "sigma2": sigma2,
+            "fractions": P(
+                (
+                    1 - signal,
+                    signal * float(shares[0]),
+                    signal * float(shares[1]),
+                )
+            ),
+            "s2": P(YEAST_S2, size_prior),
+            "kappa2": P(kappa0),
+        }
+
+    point_params = {"r1": 50.0, "s2": YEAST_S2}
+    fits = [
+        lmf.run_locmofit(
+            "SpCapRing",
+            positions,
+            precisions,
+            params=first,
+            point_params=point_params,
+            **options,
+        )
+    ]
+    for tied in (True, False):
+        fits.append(
+            lmf.run_locmofit(
+                "SpCapRing",
+                positions,
+                precisions,
+                params=later(fits[-1], tied),
+                point_params=point_params,
+                **options,
+            )
+        )
+    return fits[-1], fits
+
+
 @dataclass
 class LocMoFitSettings:
     model: str = param(
@@ -277,6 +377,12 @@ class LocMoFitSettings:
         label="model",
         choices=MODELS,
         help="the geometric model fitted to each site",
+    )
+    protocol: str = param(
+        "one fit",
+        label="protocol",
+        choices=PROTOCOLS,
+        help="staged (yeast LateSites): SpCapRing in 2D in an ROI with an angle, in three stages from a fixed start, as the yeast LateSites fits",
     )
     spacing_nm: float = param(
         3.0,
@@ -327,7 +433,7 @@ class LocMoFit(Plugin):
     Settings = LocMoFitSettings
     changes_locs = False
     per_region = True
-    version = "4"  # 2: LocMoFitPy's priors on every quantity (2026-11-17); 3: the half-normal prior on the blur; 4: a blur per component (both 2026-11-29)
+    version = "5"  # 2: LocMoFitPy's priors on every quantity (2026-11-17); 3: the half-normal prior on the blur; 4: a blur per component (both 2026-11-29); 5: the default priors on a cap's κ′ and SpCapRing's z2, and in 2D the axis from the ROI's angle, held near the image plane; the staged yeast LateSites protocol (2026-12-02)
 
     def run(self, ctx: Context, settings: LocMoFitSettings) -> Result:
         global _asked
@@ -341,7 +447,7 @@ class LocMoFit(Plugin):
         if importlib.util.find_spec("locmofitpy") is None:
             raise ValueError(MISSING)
         use_compilation_cache()
-        from locmofitpy import run_locmofit
+        import locmofitpy as lmf
 
         positions, precisions = site_arrays(ctx.selection.apply(ctx.locs))
         if len(positions) < 10:
@@ -352,11 +458,8 @@ class LocMoFit(Plugin):
         ctx.report(
             f"fitting {settings.model} to {len(positions)} localizations"
         )
-        result = run_locmofit(
-            settings.model,
-            positions,
-            precisions,
-            point_params=point_values(settings.model),
+        axis = site_axis(ctx, positions.shape[1])
+        options: dict[str, Any] = dict(
             max_iter=settings.max_iter,
             tol=settings.tol,
             spacing=settings.spacing_nm,
@@ -366,10 +469,55 @@ class LocMoFit(Plugin):
                 region, slab, positions, settings.depth_nm
             ),
         )
+        staged = settings.protocol != PROTOCOLS[0]
+        if staged:
+            if settings.model != "SpCapRing" or axis is None:
+                raise ValueError(
+                    "the staged yeast LateSites protocol fits a SpCapRing in 2D in an ROI whose angle has been set (its direction line along the membrane): choose that model, or the protocol 'one fit'"
+                )
+            result, stages = yeast_staged(
+                lmf, positions, precisions, ctx.frame, axis, **options
+            )
+        else:
+            params = None
+            if axis is not None:
+                composite = isinstance(
+                    lmf.get_model(settings.model), lmf.Composite
+                )
+                params = {
+                    ("axis1" if composite else "axis"): lmf.ParamToFit(
+                        axis, lmf.Watson(0.0, 0.0, IN_PLANE)
+                    )
+                }
+            result = lmf.run_locmofit(
+                settings.model,
+                positions,
+                precisions,
+                params=params,
+                point_params=point_values(settings.model),
+                **options,
+            )
+            stages = [result]
         values = flat_values(result)
+        values["iterations"] = float(sum(f["iterations"] for f in stages))
         points = np.asarray(result["model_points"])[:, : positions.shape[1]]
         text = (
-            f"{settings.model}, {len(positions)} localizations in {positions.shape[1]}D: {result['retcode']} after {result['iterations']} iterations; "
+            f"{settings.model}, {len(positions)} localizations in {positions.shape[1]}D"
+            + (
+                ""
+                if axis is None
+                else f", axis started at {math.degrees(axis[1]):.0f}° in the image plane (the ROI's angle − 90°) and held near it"
+            )
+            + (
+                ", staged (yeast LateSites): "
+                + ", ".join(
+                    f"stage {k} {f['retcode']} after {f['iterations']} iterations"
+                    for k, f in enumerate(stages, start=1)
+                )
+                + "; "
+                if staged
+                else f": {result['retcode']} after {result['iterations']} iterations; "
+            )
             + ", ".join(
                 f"{k} {v:.4g}"
                 for k, v in values.items()
