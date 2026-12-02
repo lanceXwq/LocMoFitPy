@@ -15,6 +15,7 @@ from common import (
     case_params,
     default_priors,
     every_prior,
+    is_spcap_ring,
     make_data,
     names_of,
     parts,
@@ -255,7 +256,7 @@ def test_fraction_prior_optimum(alpha):
 @pytest.mark.parametrize("case", range(len(CASES)))
 @pytest.mark.parametrize("D", [3, 2])
 def test_length_unit(case, D):
-    # every length divided by L (positions, radii, scales, the blur, the spacing, the log-normal priors' medians and the blur prior's scale): the posterior's geometry is the same, and the loss (minus the log posterior per localization) drops by (D + J/N)·log L exactly, with J log-normal priors (LocMoFit.jl's derivations/derivations.qmd, @eq-units-priors); the normal density on the blur keeps its value
+    # every length divided by L (positions, radii, scales, the blur, the spacing, the log-normal priors' medians, the blur prior's scale and SpCapRing's normal density on z2): the posterior's geometry is the same, and the loss (minus the log posterior per localization) drops by (D + J/N)·log L exactly, with J log-normal priors (LocMoFit.jl's derivations/derivations.qmd, @eq-units-priors); the normal densities on the blur and on z2 keep their values
     L = 2.5
     _, model, theta, starts = CASES[case]
     scaled = {k: v / L if k[0] in "xyzrs" else v for k, v in theta.items()}
@@ -271,6 +272,11 @@ def test_length_unit(case, D):
         priors={
             **{k: lm.LogNormal(math.log(50 / L) + 1, 1) for k in sizes},
             **{k: lm.Normal(0, 20 / L) for k in blur_names(model)},
+            **(
+                {"z2": lm.Normal(150 / L, 75 / L)}
+                if is_spcap_ring(model)
+                else {}
+            ),
         },
         spacing=SPACING / L,
         fov=FOV / L,

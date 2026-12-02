@@ -149,7 +149,7 @@ def test_point_params():
     assert pd.parameter_map.full_parameters(ud)["r1"] == 70
 
 
-# Fits of the tutorial data (one simulated site per model, 15% background, a 300 nm field of view) from the moved start, in float64. Every error must stay within 4× the scatter of one fit that LocMoFit.jl's accuracy benchmark measured in the same setting (LocMoFit.jl/benchmarks/accuracy/fractions_prior_2026-11-17.txt, as LocMoFit.jl's test/fit.jl); an axis's error within its mean plus 4× its scatter, and the ring's share of the cap with a ring within 4× its scatter of the share prior's bias there, +0.0075. And the fit must equal LocMoFit.jl's on the same data, which uses the same algorithm (tests/data/julia_fits.json).
+# Fits of the tutorial data (one simulated site per model, 15% background, a 300 nm field of view) from the moved start, in float64. Every error must stay within 4× the scatter of one fit that LocMoFit.jl's accuracy benchmark measured in the same setting (LocMoFit.jl/benchmarks/accuracy/fractions_prior_2026-11-17.txt, and cap_priors_2026-12-02.txt for the cap and the cap with a ring, as LocMoFit.jl's test/fit.jl); an axis's error within its mean plus 4× its scatter, and the ring's share of the cap with a ring within 4× its scatter of the share prior's bias there, +0.0075. And the fit must equal LocMoFit.jl's on the same data, which uses the same algorithm (tests/data/julia_fits.json).
 
 
 def fit(case, model, D):
@@ -252,12 +252,12 @@ def test_fit_spherical_cap():
     assert r["retcode"] == "Success"
     assert np.all(
         np.abs(c["position"] - t["position"])
-        < 4 * np.array([3.006, 3.36, 1.734])
+        < 4 * np.array([3.009, 3.364, 1.739])
     )
-    assert abs(c["curvature"] - t["curvature"]) < 4 * 2.008e-4
-    assert abs(c["alpha"] - t["alpha"]) < 4 * 0.0344
-    assert signed_deg(c["axis"], t["axis"]) < 2.176 + 4 * 1.428
-    assert abs(r["signal_fraction"] - np.mean(signal)) < 4 * 0.01511
+    assert abs(c["curvature"] - t["curvature"]) < 4 * 1.995e-4
+    assert abs(c["alpha"] - t["alpha"]) < 4 * 0.03406
+    assert signed_deg(c["axis"], t["axis"]) < 2.178 + 4 * 1.427
+    assert abs(r["signal_fraction"] - np.mean(signal)) < 4 * 0.01509
     assert_parity("spcap", r)
 
 
@@ -269,23 +269,23 @@ def test_fit_cap_with_ring():
     assert r["retcode"] == "Success"
     assert np.all(
         np.abs(c[0]["position"] - t[0]["position"])
-        < 4 * np.array([1.278, 1.514, 2.282])
+        < 4 * np.array([1.277, 1.516, 2.291])
     )
-    assert abs(c[0]["r"] - t[0]["r"]) < 4 * 0.8043
-    assert axis_deg(c[0]["axis"], t[0]["axis"]) < 3.627 + 4 * 1.736
+    assert abs(c[0]["r"] - t[0]["r"]) < 4 * 0.8032
+    assert axis_deg(c[0]["axis"], t[0]["axis"]) < 3.563 + 4 * 1.734
     assert np.all(
         np.abs(center(c[1]) - center(t[1]))
-        < 4 * np.array([2.178, 2.412, 11.03])
+        < 4 * np.array([1.962, 2.153, 9.123])
     )
     assert (
-        abs(c[1]["radius"] - t[1]["radius"]) < 4 * 8.923
-        and abs(c[1]["alpha"] - t[1]["alpha"]) < 4 * 0.193
+        abs(c[1]["radius"] - t[1]["radius"]) < 4 * 7.121
+        and abs(c[1]["alpha"] - t[1]["alpha"]) < 4 * 0.1774
     )
-    assert signed_deg(c[1]["axis"], t[1]["axis"]) < 4.136 + 4 * 2.222
-    assert abs(r["signal_fraction"] - np.mean(signal)) < 4 * 0.01049
+    assert signed_deg(c[1]["axis"], t[1]["axis"]) < 4.091 + 4 * 2.238
+    assert abs(r["signal_fraction"] - np.mean(signal)) < 4 * 0.01044
     assert (
         abs(r["weights"][0] - np.mean(component[signal] == 1) - 0.0075)
-        < 4 * 0.01226
+        < 4 * 0.01216
     )
     assert_parity("spcap_ring", r)
 

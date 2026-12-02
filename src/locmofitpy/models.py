@@ -16,9 +16,11 @@ from .priors import (
     BACKGROUND_ALPHA,
     BLUR_PRIOR,
     COMPONENT_ALPHA,
-    Dirichlet,
+    KAPPA_PRIOR,
     SIZE_PRIOR,
+    Dirichlet,
     Flat,
+    Normal,
     Prior,
     Quantity,
 )
@@ -204,13 +206,13 @@ class SphericalCap(SimpleModel):
         )
 
     def shape_quantities(self, suffix):
-        # the scale, with the default prior on sizes, and the curvature κ′ (`kappa`, fitted as the half-angle `alpha`), uniform on [-1, 1] by default
+        # the scale, with the default prior on sizes, and the curvature κ′ (`kappa`, fitted as the half-angle `alpha`), with the default prior on κ′
         s = f"s{suffix}"
         return {
             s: (Quantity("size", (s,)), SIZE_PRIOR),
             f"kappa{suffix}": (
                 Quantity("curvature", (f"alpha{suffix}", s)),
-                Flat(),
+                KAPPA_PRIOR,
             ),
         }
 
@@ -229,7 +231,7 @@ class SphericalCap(SimpleModel):
 class Composite:
     """Several simple models fitted together as one structure.
 
-    Component 1 is placed in the world by its pose; every other component is placed by its pose in component 1's frame, so that its position and axis are relative to component 1. Each component's parameters keep their names with the component's number appended (`x1`, `r1`, `x2`, `s2`, `alpha2`, …), its blur too (`sigma1`, `sigma2`, …), so that a ring can be thicker than a cap; to share one blur, tie them (`params={"sigma2": ParamToFit(Tied("sigma1"))}`). Shape parameters are absolute (a ring's radius and a cap's scale in nm): to make two of them equal, tie them (`params={"r2": ParamToFit(Tied("r1"))}` in `run_locmofit`). `defaults` overrides the generated default starting values.
+    Component 1 is placed in the world by its pose; every other component is placed by its pose in component 1's frame, so that its position and axis are relative to component 1. Each component's parameters keep their names with the component's number appended (`x1`, `r1`, `x2`, `s2`, `alpha2`, …), its blur too (`sigma1`, `sigma2`, …), so that a ring can be thicker than a cap; to share one blur, tie them (`params={"sigma2": ParamToFit(Tied("sigma1"))}`). Shape parameters are absolute (a ring's radius and a cap's scale in nm): to make two of them equal, tie them (`params={"r2": ParamToFit(Tied("r1"))}` in `run_locmofit`). `defaults` overrides the generated default starting values, and `priors` the default priors of the quantities it names (as `params` names them: `{"z2": Normal(150, 75)}`).
 
     Component k explains a share wₖ of the signal localizations, with its points averaged on their own. The shares are softmax(0, `omega2`, …, `omegaK`), so `omega2`, …, `omegaK` (log wₖ/w₁) are fitted, with the background's `omega0` among the fractions of the mixture (LocMoFit.jl's derivations/derivations.qmd, @eq-softmax); they start at 0 (equal shares), and holding the `fractions` (`Fixed()`) fixes them.
     """
@@ -238,9 +240,11 @@ class Composite:
         self,
         *components: SimpleModel,
         defaults: Mapping[str, float] | None = None,
+        priors: Mapping[str, Prior] | None = None,
     ):
         self.components = components
         self.defaults = dict(defaults or {})
+        self.priors = dict(priors or {})
 
     def ncomponents(self) -> int:
         return len(self.components)
@@ -310,11 +314,18 @@ class Composite:
         )
 
     def quantities(self, background: bool) -> dict:
-        """Every component's quantities, with its number appended to their names (its blur among them), then the fractions."""
+        """Every component's quantities, with its number appended to their names (its blur among them), then the fractions; the composite's own `priors` replace their defaults."""
         out = {}
         for k, c in enumerate(self.components, start=1):
             out.update(c.component_quantities(str(k), k))
-        return {**out, **common_quantities(self, background)}
+        out.update(common_quantities(self, background))
+        for n, prior in self.priors.items():
+            if n not in out:
+                raise ValueError(
+                    f"the composite's priors name {n}, which is not one of its quantities {tuple(out)}"
+                )
+            out[n] = (out[n][0], prior)
+        return out
 
     def summary(self, unit_model, theta) -> list[dict]:
         """Each component in the world frame, as `SimpleModel.summary`."""
@@ -349,8 +360,13 @@ def DoubleRing() -> Composite:  # noqa: N802 (the name of the model, as in LocMo
 
 
 def SpCapRing() -> Composite:  # noqa: N802 (the name of the model, as in LocMoFit.jl)
-    """A ring and a spherical cap placed in the ring's frame, with the cap's apex starting 100 nm along the ring's axis."""
-    return Composite(Ring(), SphericalCap(), defaults={"z2": 100.0})
+    """A ring and a spherical cap placed in the ring's frame, with the cap's apex starting 100 nm along the ring's axis, and by default `z2 ~ Normal(150, 75)` nm: the cap lies along the ring's axis, most probably 150 nm from the ring (yeast LateSites), so that with the default prior on the cap's κ′ the axis points from the ring to the cap and the cap opens toward the ring."""
+    return Composite(
+        Ring(),
+        SphericalCap(),
+        defaults={"z2": 100.0},
+        priors={"z2": Normal(150.0, 75.0)},
+    )
 
 
 # canonical names (those of LocMoFit.jl) and aliases, looked up case-insensitively

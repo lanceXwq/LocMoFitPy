@@ -160,6 +160,15 @@ def test_composites():
     assert tuple(
         lm.Composite(lm.Ring(), lm.Ring(), lm.Ring()).default_parameters()
     )[-3:] == ("sigma3", "omega2", "omega3")
+    # a composite's own priors replace the defaults of the quantities they name, and name only its quantities
+    table = lm.Composite(
+        lm.Ring(), lm.Ring(), priors={"z2": lm.Normal(5, 2)}
+    ).quantities(True)
+    assert table["z2"][1] == lm.Normal(5, 2) and table["z1"][1] == lm.Flat()
+    with pytest.raises(ValueError):
+        lm.Composite(
+            lm.Ring(), lm.Ring(), priors={"z3": lm.Normal(5, 2)}
+        ).quantities(True)
     # with component 1 at the origin and unrotated, each component's points are its own model's points
     theta = {**theta, "vx2": 0.3, "vy2": -0.1, "x2": 5.0}
     starts = ((0.0, 0.0), (0.5, 1.0))

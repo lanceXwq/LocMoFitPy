@@ -290,12 +290,29 @@ def blur_values(model, theta):
     return [float(theta[k]) for k in blur_names(model)]
 
 
+def is_spcap_ring(model):
+    """Whether `model` is the preset SpCapRing: a ring, then a cap, with its defaults."""
+    return (
+        isinstance(model, lm.Composite)
+        and tuple(map(type, model.components)) == (lm.Ring, lm.SphericalCap)
+        and model.defaults == {"z2": 100.0}
+    )
+
+
 def default_priors(model, background):
-    """The default priors as `run_locmofit` documents them: a log-normal most probable at 50 nm (median 50e nm), with logarithmic spread 1, on every ring's radius and cap's scale, a half-normal with scale 20 nm on every blur, Dirichlet(2, 5, …, 5) on the fractions with a background and Dirichlet(5) on a composite's without, and flat otherwise."""
+    """The default priors as `run_locmofit` documents them: a log-normal most probable at 50 nm (median 50e nm), with logarithmic spread 1, on every ring's radius and cap's scale, Normal(1/√2, 0.3) on every cap's κ′, Normal(150, 75) on SpCapRing's z2, a half-normal with scale 20 nm on every blur, Dirichlet(2, 5, …, 5) on the fractions with a background and Dirichlet(5) on a composite's without, and flat otherwise."""
     out = {
         k: lm.LogNormal(math.log(50) + 1, 1)
         for k in names_of(model, ("r", "s"))
     }
+    out.update(
+        {
+            k: lm.Normal(1 / math.sqrt(2), 0.3)
+            for k in names_of(model, ("kappa",))
+        }
+    )
+    if is_spcap_ring(model):
+        out["z2"] = lm.Normal(150, 75)
     out.update({k: lm.Normal(0, 20) for k in blur_names(model)})
     K = model.ncomponents()
     if background:
@@ -306,7 +323,7 @@ def default_priors(model, background):
 
 
 def every_prior(model):
-    """Every kind of prior that is flat by default, on the case's model: a normal density on the height (z, or z2 in component 1's frame), on κ′ and, centered at 0, on every blur; a log-normal on the sizes, and on every axis a Watson density or, on a composite's first axis, a Bingham density (on the second, a girdle)."""
+    """Every kind of prior, replacing the defaults on the case's model: a normal density on the height (z, or z2 in component 1's frame), on κ′ and, centered at 0, on every blur; a log-normal on the sizes, and on every axis a Watson density or, on a composite's first axis, a Bingham density (on the second, a girdle)."""
     composite = isinstance(model, lm.Composite)
     out = {"z2": lm.Normal(70, 15)} if composite else {"z": lm.Normal(2, 4)}
     out.update(
