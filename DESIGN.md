@@ -89,13 +89,15 @@ That gives 8 classes per doubling of N, so sites with n to 2n localizations need
 
 The fits that reached the optimum gave the same values with a point count per site and with one for all sites (position error median 1.86 nm and r error rms 0.84 nm for the rings, s error rms 1.13 nm for the caps), although one count for all puts the points of an 80 nm ring 4.8 nm apart and those of a 30 nm ring 1.8 nm apart.
 
-## Starting values from the data (the port, 2026-11-13; last reviewed 2026-11-13)
+## Starting values from the data (the port, 2026-11-13; last reviewed 2026-12-03)
 
 The port of LocMoFit.jl's `estimate_start` (`start.py`); the choices, and the misses of the optimum it avoids, are in LocMoFit.jl's `DESIGN.md` and its derivation. The direction search here scores each set of candidate axes at once, as (N, K) arrays, where LocMoFit.jl loops over the candidates; a Python loop was not tried.
 
 **Parity.** On the 500 sites of LocMoFit.jl's `benchmarks/start/` (generated there with DynMoSim), in 3D and in 2D, every estimate has the same names as LocMoFit.jl's and the same values to 2·10⁻¹⁴ relative, so the search picks the same candidate axis on every site (scratch comparison, 2026-11-13). The tests compare the tutorial sites (`tests/data/julia_starts.json`).
 
 **Cost**, median per site (3D, float64, Apple M1 Pro, CPU): 0.10 ms for a ring, 0.14 ms for a cap, 2.7 ms for a double ring and 4.9 ms for a cap and a ring, against 0.04, 0.15, 1.0 and 2.2 ms in LocMoFit.jl; small next to a fit.
+
+**A side view in 2D** (2026-12-03, on the branch `start-2d`; the estimate, its choices and its evaluation in LocMoFit.jl's `DESIGN.md`, A side view in 2D). The same steps on one axis, in NumPy: on the 100 simulated SpCapRing side views of LocMoFit.jl's evaluation, with the axis exact and 15° off, and on the 20 yeast LateSites ROIs, every estimate has the same names as LocMoFit.jl's and the same values to 4·10⁻¹⁵ relative (scratch comparison, 2026-12-03); the tests compare 2D side views of the tutorial ring and cap with a ring. It costs 76 µs per site (SpCapRing, about 110 localizations), against 21 µs in LocMoFit.jl.
 
 **Point counts.** A start estimated per site gives every site its own point count unless `point_params` is set, and so many more compilations (the section on `point_params`).
 

@@ -1,4 +1,4 @@
-"""Starting values from the data (as LocMoFit.jl's test/runtests.jl, "starting values from the data"; its derivations/derivations.qmd, Starting values from the data): noise-free points with isotropic precisions, so that the expected values follow from the geometry; the two scores against loops over the derivation's formulas; `fit_problem`'s handling of given, frozen and tied values; and the estimate against LocMoFit.jl's on the tutorial data."""
+"""Starting values from the data (as LocMoFit.jl's test/runtests.jl, "starting values from the data"; its derivations/derivations.qmd, Starting values from the data): noise-free points with isotropic precisions, so that the expected values follow from the geometry, also in 2D seen from the side; the two scores against loops over the derivation's formulas; `fit_problem`'s handling of given, frozen and tied values; and the estimate against LocMoFit.jl's on the tutorial data."""
 
 import json
 import math
@@ -184,12 +184,92 @@ def test_fit_problem():
         lm.Composite(lm.Ring(), lm.Ring(), lm.Ring()),
     ],
 )
-@pytest.mark.parametrize("D", [3, 2])
-def test_start_names(model, D):
-    # start_names lists what estimate_start gives, so that fit_problem can skip it when all of them are given
+@pytest.mark.parametrize(
+    "D, axis", [(3, None), (2, None), (2, direction(math.pi / 2, 1.1))]
+)
+def test_start_names(model, D, axis):
+    # start_names lists what estimate_start gives, so that fit_problem can skip it when all of them are given; in 2D with an axis in the image plane, everything but the height
     locs, precs = scattered()
-    e = estimate_start(model, locs[:, :D], precs[:, :D])
-    assert tuple(e) == start.start_names(model, D)
+    e = estimate_start(model, locs[:, :D], precs[:, :D], axis)
+    assert tuple(e) == start.start_names(model, D, axis)
+
+
+# a 2D side view along an axis in the image plane (LocMoFit.jl's derivations/derivations.qmd, A side view in 2D), on noise-free points with precisions of 10⁻³ nm, whose variances the estimate subtracts and which are negligible here: a ring's center, a cap's apex, sizes and curvature, and the distance between two parts follow exactly from the moments, up to the sampling of the cap (depths at the midpoints of J = 200 equal intervals of [0, 2], each at 8 equally spaced azimuths, so that the mean of cos²φ is exactly 1/2 and the variance of the depths 1/3 − (2/J)²/12, 2.5·10⁻⁵ of it: rel = 10⁻⁴). The shapes are chosen so that site_frame keeps every point (checked), which keeps the sampling symmetric
+N_SIDE = direction(math.pi / 2, 1.1)
+R_SIDE = rotation(math.pi / 2, 1.1)  # turns z to N_SIDE
+J, A = 200, 8
+U_CAP = np.array(
+    [
+        [
+            math.cos(2 * math.pi * a / A),
+            math.sin(2 * math.pi * a / A),
+            (j + 0.5) * 2 / J,
+        ]
+        for j in range(J)
+        for a in range(A)
+    ]
+)
+
+
+def side(X):
+    return X[:, :2]
+
+
+def tiny(X):
+    return np.full(X.shape, 1e-3)
+
+
+def kept_all(X):
+    return len(start.site_frame(X, tiny(X)).c) == X.shape[0]
+
+
+def side_cap(alpha, apex):
+    local = np.asarray(
+        lm.SphericalCap().local_points(U_CAP, {"s": 30.0, "alpha": alpha})
+    )
+    return side((R_SIDE @ local.T).T + apex)
+
+
+def test_side_view():
+    ring = side((R_SIDE @ (40 * unit_ring(np.float64, 120)).T).T + C)
+    e = estimate_start(lm.Ring(), ring, tiny(ring), N_SIDE)
+    assert kept_all(ring)
+    assert [e["x"], e["y"]] == pytest.approx(C[:2])
+    assert e["r"] == pytest.approx(40) and axis_of(e) == pytest.approx(N_SIDE)
+    cap = side_cap(2.0, C)
+    e = estimate_start(lm.SphericalCap(), cap, tiny(cap), N_SIDE)
+    assert kept_all(cap)
+    assert [e["x"], e["y"]] == pytest.approx(C[:2], abs=1e-4 * 30)
+    assert e["s"] == pytest.approx(30, rel=1e-4)
+    assert math.sin(e["alpha"] / 2) == pytest.approx(math.sin(1.0), rel=1e-4)
+
+
+def test_side_view_two_parts():
+    # a cap of κ′ ≥ 0 above a ring with as many points, 100 nm from it along N_SIDE: component 1 the lower group, the cap's apex at the top of its heights
+    c1 = C - 50 * N_SIDE
+    ring = side((R_SIDE @ (50 * unit_ring(np.float64, J * A)).T).T + c1)
+    both = np.vstack([ring, side_cap(1.0, c1 + 100 * N_SIDE)])
+    e = estimate_start(lm.SpCapRing(), both, tiny(both), N_SIDE)
+    assert kept_all(both)
+    assert [e["x1"], e["y1"]] == pytest.approx(c1[:2], abs=1e-4 * 100)
+    assert e["r1"] == pytest.approx(50)
+    assert e["z2"] == pytest.approx(100, rel=1e-4)
+    assert e["s2"] == pytest.approx(30, rel=1e-4)
+    assert math.sin(e["alpha2"] / 2) == pytest.approx(math.sin(0.5), rel=1e-4)
+    assert abs(e["omega2"]) < 1e-12
+    # through fit_problem, with the axis given; and an axis out of the image plane gives only the position
+    p, u = lm.fit_problem(
+        lm.SpCapRing(),
+        both,
+        tiny(both),
+        params={"axis1": lm.ParamToFit((math.pi / 2, 1.1))},
+    )
+    theta = p.parameter_map.full_parameters(u)
+    assert theta["r1"] == pytest.approx(50)
+    assert theta["z2"] == pytest.approx(100, rel=1e-4) and theta["z1"] == 0
+    tilted = direction(math.pi / 2 - 0.01, 1.1)
+    e = estimate_start(lm.SpCapRing(), both, tiny(both), tilted)
+    assert tuple(e) == ("x1", "y1")
 
 
 @pytest.mark.parametrize(
@@ -209,6 +289,26 @@ def test_julia_parity(case, model, D):
     )[case]
     locs, precs, _, _, _ = tutorial(case, D)
     e = estimate_start(model, locs, precs)
+    assert tuple(e) == tuple(ref)
+    for k, v in ref.items():
+        assert e[k] == pytest.approx(v, rel=1e-9, abs=1e-9)
+
+
+@pytest.mark.parametrize(
+    "case, data, model, phi",
+    [
+        ("ring_side", "ring", lm.Ring(), "phi"),
+        ("spcap_ring_side", "spcap_ring", lm.SpCapRing(), "phi1"),
+    ],
+)
+def test_julia_parity_side_view(case, data, model, phi):
+    # the 2D side-view estimate equals LocMoFit.jl's on the tutorial ring and cap with a ring projected to 2D, along an axis in the image plane at the true azimuth (tests/data/julia_fits.jl)
+    ref = json.loads(
+        (Path(__file__).parent / "data" / "julia_starts.json").read_text()
+    )[case]
+    locs, precs, truth, _, _ = tutorial(data, 2)
+    axis = np.array([math.cos(truth[phi]), math.sin(truth[phi]), 0.0])
+    e = estimate_start(model, locs, precs, axis)
     assert tuple(e) == tuple(ref)
     for k, v in ref.items():
         assert e[k] == pytest.approx(v, rel=1e-9, abs=1e-9)

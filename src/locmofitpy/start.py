@@ -18,10 +18,12 @@ START_FINE = 64  # candidate axes around the best coarse one,
 START_CONE = math.radians(25)  # within this angle of it
 # |κ′| of a starting cap, which keeps it off the whole sphere (alpha = ±π), where the fit's slope in alpha vanishes
 START_MAX_KAPPA = 0.95
+# |n_z| below which an axis given for a 2D site lies in the image plane (0.06°), so that the site is seen from the side
+START_IN_PLANE = 1e-3
 
 
 def estimate_start(model, locs, loc_precisions, axis=None) -> dict[str, float]:
-    """Starting values for `model` estimated from one site's localizations ((N, D) positions and precisions, nm), in the optimizer's parameters (with the starting axis as `theta`, `phi`): in 3D the position, the starting axis (`theta`, `phi`) and the shape of a `Ring` or a `SphericalCap`, and for a composite of two of them sharing an axis also the second component's shape and distance along the axis (`z2`) and the shares (`omega2`); in 2D only the position. `axis`, a unit vector or None, is a starting axis given by the user, along which the rest is estimated; with None the axis is estimated too. Any other model gets only the position of its component 1, at the weighted center of the localizations, so that its fit starts at the site rather than at the origin; the rest starts from its defaults. Values that come out undefined (too few localizations) are left out."""
+    """Starting values for `model` estimated from one site's localizations ((N, D) positions and precisions, nm), in the optimizer's parameters (with the starting axis as `theta`, `phi`): in 3D the position, the starting axis (`theta`, `phi`) and the shape of a `Ring` or a `SphericalCap`, and for a composite of two of them sharing an axis also the second component's shape and distance along the axis (`z2`) and the shares (`omega2`); in 2D only the position, unless `axis` lies in the image plane (a side view): then the same as in 3D but the height `z`, from the heights along the axis and the spread across it. `axis`, a unit vector or None, is a starting axis given by the user, along which the rest is estimated; with None the axis is estimated too (in 3D). In 2D, the axis's direction tells the parts apart: it points from component 1 to component 2, and a cap bends with κ′ ≥ 0. Any other model gets only the position of its component 1, at the weighted center of the localizations, so that its fit starts at the site rather than at the origin; the rest starts from its defaults. Values that come out undefined (too few localizations) are left out."""
     locs = np.asarray(locs, dtype=float)
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
         if isinstance(model, (Ring, SphericalCap)):
@@ -29,7 +31,9 @@ def estimate_start(model, locs, loc_precisions, axis=None) -> dict[str, float]:
             if f is None:
                 return {}
             if locs.shape[1] == 2:
-                return finite_values({"x": f.center[0], "y": f.center[1]})
+                if not side_view(axis):
+                    return finite_values({"x": f.center[0], "y": f.center[1]})
+                return finite_values(side_start(model, f, axis))
             n = principal_axis(f) if axis is None else np.asarray(axis, float)
             return finite_values(simple_start(model, f, n, axis is None))
         if not two_simple_parts(model):
@@ -39,7 +43,9 @@ def estimate_start(model, locs, loc_precisions, axis=None) -> dict[str, float]:
         if f is None:
             return {}
         if locs.shape[1] == 2:
-            return finite_values({"x1": f.center[0], "y1": f.center[1]})
+            if not side_view(axis):
+                return finite_values({"x1": f.center[0], "y1": f.center[1]})
+            return finite_values(side_start(model, f, axis))
         if axis is None:
             n, first_low = search_axis(parts, f)
         else:
@@ -100,21 +106,22 @@ def two_simple_parts(model) -> bool:
     )
 
 
-def start_names(model, D: int) -> tuple[str, ...]:
-    """The names `estimate_start` gives `model` in D dimensions, so that `fit_problem` can skip it when they are all given."""
+def start_names(model, D: int, axis=None) -> tuple[str, ...]:
+    """The names `estimate_start` gives `model` in D dimensions with the given axis, so that `fit_problem` can skip it when they are all given."""
     if isinstance(model, (Ring, SphericalCap)):
-        if D == 2:
+        if D == 2 and not side_view(axis):
             return ("x", "y")
-        return ("x", "y", "z", *model.shape_parameters(), "theta", "phi")
+        names = ("x", "y", "z", *model.shape_parameters(), "theta", "phi")
+        return tuple(k for k in names if k != "z") if D == 2 else names
     if not two_simple_parts(model):
         return position_names(model, D)
-    if D == 2:
+    if D == 2 and not side_view(axis):
         return ("x1", "y1")
     s1, s2 = (
         tuple(suffixed(c.shape_parameters(), k))
         for k, c in enumerate(model.components, start=1)
     )
-    return (
+    names = (
         "x1",
         "y1",
         "z1",
@@ -125,6 +132,7 @@ def start_names(model, D: int) -> tuple[str, ...]:
         *s2,
         "omega2",
     )
+    return tuple(k for k in names if k != "z1") if D == 2 else names
 
 
 def suffixed(shape: dict, k: int) -> dict:
@@ -254,6 +262,97 @@ def part_start(part, f: Frame, w, rho, rho2, G, n):
     a, b = parabola(w[G], rho2[G])
     s, alpha = cap_shape(f.rel[G] - a * n, f.var[G], f.c[G], b)
     return f.center + a * n, {"s": s, "alpha": alpha}
+
+
+# A 2D site seen from the side, along a given axis in the image plane (LocMoFit.jl's derivations/derivations.qmd, A side view in 2D)
+
+
+def side_view(axis) -> bool:
+    """Whether an axis given for a 2D site lies in the image plane."""
+    return axis is not None and abs(float(axis[2])) < START_IN_PLANE
+
+
+@dataclass(frozen=True)
+class SideHeights:
+    """The axis `n` in the image plane, and each localization's height `zeta` along it, its component `u` across it, and their precision variances (`along`, `across`)."""
+
+    n: np.ndarray
+    zeta: np.ndarray
+    u: np.ndarray
+    along: np.ndarray
+    across: np.ndarray
+
+
+def side_heights(f: Frame, axis) -> SideHeights:
+    n = np.array([axis[0], axis[1]], dtype=float)
+    n /= math.hypot(n[0], n[1])
+    m = np.array([-n[1], n[0]])
+    return SideHeights(
+        n=n,
+        zeta=f.rel @ n,
+        u=f.rel @ m,
+        along=f.var @ n**2,
+        across=f.var @ m**2,
+    )
+
+
+def side_moments(v: SideHeights, c, G):
+    """A group G's (indices) excess mean square across the axis, U_G, its excess variance of the heights, V_G, and its weighted mean height (@eq-start-side-moments)."""
+    cG = c[G]
+    S = cG.sum()
+    U = cG @ (v.u[G] ** 2 - v.across[G]) / S
+    zeta_bar = cG @ v.zeta[G] / S
+    V = cG @ ((v.zeta[G] - zeta_bar) ** 2 - v.along[G]) / S
+    return U, V, zeta_bar
+
+
+def side_part(part, v: SideHeights, c, G):
+    """The height of a part's reference point (a ring's center, a cap's apex) along the axis, and its shape, from its group G."""
+    U, V, zeta_bar = side_moments(v, c, G)
+    if isinstance(part, Ring):
+        # @eq-start-side-ring
+        return np.median(v.zeta[G]), {"r": math.sqrt(max(2 * U, 1.0))}
+    delta = math.sqrt(12 * max(V, 0.0))  # the depth, @eq-start-side-depth
+    s = math.sqrt(max(U + delta**2 / 6, 1.0))  # @eq-start-side-cap
+    alpha = 2 * math.asin(min(delta / (2 * s), START_MAX_KAPPA))
+    return zeta_bar + delta / 2, {"s": s, "alpha": alpha}
+
+
+def largest_between_variance(w, order) -> int:
+    """The number k of lowest values (w in the given order) whose split from the rest maximizes the between-group variance k(N − k)(mean₁ − mean₂)², as `AxisTerms` for one axis."""
+    ws = w[order]
+    N = len(ws)
+    k = np.arange(1, N)
+    low = np.cumsum(ws)[:-1]
+    between = k * (N - k) * (low / k - (ws.sum() - low) / (N - k)) ** 2
+    return int(np.argmax(between)) + 1
+
+
+def side_start(model, f: Frame, axis) -> dict:
+    """One part from all the localizations, or two: the heights split at the largest between-group variance, the lower group component 1's, since the given axis points from component 1 to component 2."""
+    v = side_heights(f, axis)
+    theta, phi = axis_angles(axis)
+    if isinstance(model, (Ring, SphericalCap)):
+        t, shape = side_part(model, v, f.c, np.arange(len(f.c)))
+        p = f.center + t * v.n
+        return {"x": p[0], "y": p[1], **shape, "theta": theta, "phi": phi}
+    parts = model.components
+    order = np.argsort(v.zeta, kind="stable")
+    k = largest_between_variance(v.zeta, order)
+    g1, g2 = order[:k], order[k:]
+    t1, shape1 = side_part(parts[0], v, f.c, g1)
+    t2, shape2 = side_part(parts[1], v, f.c, g2)
+    p1 = f.center + t1 * v.n
+    return {
+        "x1": p1[0],
+        "y1": p1[1],
+        "theta1": theta,
+        "phi1": phi,
+        **suffixed(shape1, 1),
+        "z2": t2 - t1,
+        **suffixed(shape2, 2),
+        "omega2": math.log(len(g2) / len(g1)),
+    }
 
 
 class AxisTerms:
