@@ -11,6 +11,7 @@ from .models import (
 )
 from .parameters import ParameterMap
 from .pipeline import fit_problem, params_from, run_locmofit
+from .structures import Structure, YeastEndocyticSite, list_structures
 from .priors import (
     Dirichlet,
     Fixed,
@@ -27,6 +28,9 @@ from .priors import (
 __all__ = [
     "run_locmofit",
     "params_from",
+    "Structure",
+    "YeastEndocyticSite",
+    "list_structures",
     "fit_problem",
     "make_loss",
     "log_likelihood",

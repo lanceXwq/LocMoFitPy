@@ -18,7 +18,14 @@ from .loss import FitStatic, fit_data, loss_value, parameters
 from .models import Composite, get_model
 from .parameters import ParameterMap, apply_init
 from .priors import ParamToFit, Quantity, prior_terms, quantity, specification
-from .start import axis_angles, axis_vector, estimate_start, start_names
+from .start import (
+    START_IN_PLANE,
+    axis_angles,
+    axis_vector,
+    estimate_start,
+    start_names,
+)
+from .structures import Structure, get_structure
 from .transformations import chart_rotation, rotmat
 
 
@@ -159,10 +166,11 @@ def run_locmofit(
     background: bool = True,
     fov_volume: float | None = None,
     history: bool = False,
+    axis: tuple[float, float] | None = None,
 ) -> dict[str, Any]:
     """Fit `model` to one site's localizations by maximizing the posterior of LocMoFit.jl's derivations/derivations.qmd: a mixture of the structure and a uniform background, with a prior on every quantity (@eq-full-posterior), by BFGS with a backtracking line search (`bfgs`).
 
-    - `model`: a model (`Ring()`, `Composite(Ring(), SphericalCap())`, …) or a name (`"Ring"`, `"SphericalCap"`, `"DoubleRing"`, `"SpCapRing"`, case-insensitive, or an alias: `"spcap"`, `"npc"`).
+    - `model`: a model (`Ring()`, `Composite(Ring(), SphericalCap())`, …) or a name (`"Ring"`, `"SphericalCap"`, `"DoubleRing"`, `"SpCapRing"`, case-insensitive, or an alias: `"spcap"`, `"npc"`). A biological `Structure`, such as `YeastEndocyticSite()` (or its name, `"yeast endocytic site"`, case-insensitive), is fitted with its own priors and stages instead: in 2D, seen from the side along `axis`, `(theta, phi)` with `theta` = π/2 (in the image plane), pointing from its first component to its second; the first stage from the estimate along the axis, every later one from the previous fit (`params_from`); the other arguments but `params` and `point_params`, which are the structure's, go to every stage, and the result is the last stage's, with `stages`, every stage's result in order. As LocMoFit.jl's `run_locmofit` of a `Structure`.
     - `locs`, `loc_precisions`: (N, D) positions and per-axis precisions (standard deviations), in nm, with D ∈ {2, 3}. A 2D fit uses the first two coordinates of the model.
     - `params`: a dict of `ParamToFit`, the starting value and the prior of each quantity it names, both in the quantity's own terms; an unknown name raises a `ValueError`. A component k of a composite has its number appended to its quantities' names (`x1`, `r1`, `axis2`, …). The quantities and their default priors:
         - `x`, `y`, `z`: the position of the reference point (a ring's center, a cap's apex), in nm; for component k > 1, in component 1's frame. `Flat()`, except the cap's `z2` in `SpCapRing`: `Normal(150, 75)`, the cap along the ring's axis, most probably 150 nm from the ring (yeast LateSites), a weak prior that states the convention that the axis points from the ring to the cap (LocMoFit.jl's DESIGN.md, The cap's priors).
@@ -179,9 +187,40 @@ def run_locmofit(
     - `background`: whether some localizations are background, uniform over the field of view; their share is f0 of `fractions`.
     - `fov_volume`: the volume (area, in 2D) of the field of view, in nm³ (nm²); default the localizations' bounding box, a little smaller.
     - `history`: also return the loss and the parameters at the start and after every iteration.
+    - `axis`: a structure's axis, `(theta, phi)`; only for a structure (a model's axis is given in `params`).
 
     Returns a dict of NumPy arrays and Python scalars (MATLAB-convertible): `parameters` (all of the optimizer's parameters, by name: `omega0`, `omega2`, … for the fractions, ωₖ = log(fₖ/f₁), `alpha` for a cap's half-angle, κ′ = sin(`alpha`/2), which may come out negative or beyond π, where the shapes repeat (`components` reports the half-angle in [0, π]), `vx`, `vy` for an axis), `signal_fraction` (1 − f0, None without a background), `weights` (the components' shares), `components` (each component in the world frame: `position`, `axis`, `theta`, `phi` and its shape: a ring's `r`; a cap's `s`, `kappa`, `curvature`, `radius`, `alpha`, `area`; and its blur `sigma`), `loss`, `model` and `unit_model` (the model and what it is built from: each component's unit points and chart frame, for `params_from`), `model_points` (M, 3), `iterations`, `retcode` (`"Success"`, `"MaxIters"` or `"Failure"`) and `history` (None, or `{"losses", "parameters"}` with one entry per iteration and the start).
     """
+    structure = (
+        model
+        if isinstance(model, Structure)
+        else get_structure(model)
+        if isinstance(model, str)
+        else None
+    )
+    options = dict(
+        max_iter=max_iter,
+        tol=tol,
+        spacing=spacing,
+        dtype=dtype,
+        background=background,
+        fov_volume=fov_volume,
+        history=history,
+    )
+    if structure is not None:
+        return run_structure(
+            structure,
+            locs,
+            loc_precisions,
+            axis=axis,
+            params=params,
+            point_params=point_params,
+            **options,
+        )
+    if axis is not None:
+        raise ValueError(
+            "axis is a structure's axis; a model's axis is given in params, as axis or axis1"
+        )
     problem, u0 = fit_problem(
         model,
         locs,
@@ -343,3 +382,54 @@ def fitted_value(q: Quantity, theta, unit, T):
             np.asarray(quantity(q.kind, q.names, theta), dtype=float)
         )
     )
+
+
+def run_structure(
+    structure: Structure,
+    locs: ArrayLike,
+    loc_precisions: ArrayLike,
+    *,
+    axis,
+    params,
+    point_params,
+    **options,
+) -> dict[str, Any]:
+    """`run_locmofit` of a structure: its stages, the first from the estimate along `axis`, every later one from the previous fit; the last stage's result with `stages`, every stage's (as LocMoFit.jl's `run_locmofit` of a `Structure`)."""
+    name = structure.name
+    D = np.shape(locs)[1]
+    if D != 2:
+        raise ValueError(f"a {name} is fitted in 2D, got D = {D}")
+    if axis is None:
+        raise ValueError(f"a {name} needs its axis, (theta, phi)")
+    if not abs(math.cos(axis[0])) < START_IN_PLANE:
+        raise ValueError(
+            f"a {name} needs an axis in the image plane (theta = π/2), got theta = {axis[0]}"
+        )
+    for k, v in (("params", params), ("point_params", point_params)):
+        if v is not None:
+            raise ValueError(f"a {name} sets its own {k}")
+    axis = (float(axis[0]), float(axis[1]))
+    given = structure.priors(axis)
+
+    def fit(p):
+        return run_locmofit(
+            structure.model,
+            locs,
+            loc_precisions,
+            params=p,
+            point_params=structure.point_params,
+            **options,
+        )
+
+    fits = [
+        fit(
+            {
+                **given,
+                "axis1": ParamToFit(axis, given["axis1"].prior),
+                **structure.stages[0],
+            }
+        )
+    ]
+    for stage in structure.stages[1:]:
+        fits.append(fit(params_from(fits[-1], {**given, **stage})))
+    return {**fits[-1], "stages": fits}

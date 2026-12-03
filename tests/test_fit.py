@@ -371,3 +371,100 @@ def test_fit_from_estimated_start(case, model):
     a = lm.run_locmofit(model, locs, precs, fov_volume=300.0**3)
     assert a["retcode"] == "Success"
     assert a["loss"] < JULIA[case]["loss"] + 0.01
+
+
+def test_structures():
+    # a yeast endocytic site is its two stages written out: a cap above a ring seen from the side in 2D, along an axis in the image plane; stage 1 from the estimate with the cap held as a 40 nm half-sphere and the blurs tied, stage 2 from stage 1's fit with everything free; in both the axis under the Bingham density about the given axis, the cap coaxial, its size under the log-normal (as LocMoFit.jl's test)
+    _, model, theta, _ = CASES[3]
+    axis = (math.pi / 2, 1.1)
+    theta = {
+        **theta,
+        **dict(vx1=0.0, vy1=0.0, x2=0.0, y2=0.0, z2=120.0, vx2=0.0, vy2=0.0),
+    }
+    locs, precs = make_data(model, theta, (axis, (0.0, 0.0)), D=2)
+    s, kappa = 40 / math.sqrt(2), 1 / math.sqrt(2)
+    prior = lm.Bingham(
+        lm.Watson(0.0, 0.0, -1e3),
+        lm.Watson(*axis, 1 / (2 * math.radians(25) ** 2)),
+    )
+    coaxial = {
+        "x2": lm.ParamToFit(0.0, lm.Fixed()),
+        "y2": lm.ParamToFit(0.0, lm.Fixed()),
+        "axis2": lm.ParamToFit((0.0, 0.0), lm.Fixed()),
+    }
+
+    def by_hand(params):
+        return lm.run_locmofit(
+            lm.SpCapRing(),
+            locs,
+            precs,
+            params=params,
+            point_params={"r1": 50.0, "s2": s},
+            dtype="float64",
+            spacing=SPACING,
+        )
+
+    f1 = by_hand(
+        {
+            "axis1": lm.ParamToFit(axis, prior),
+            **coaxial,
+            "s2": lm.ParamToFit(s, lm.Fixed()),
+            "kappa2": lm.ParamToFit(kappa, lm.Fixed()),
+            "sigma2": lm.ParamToFit(lm.Tied("sigma1")),
+        }
+    )
+    f2 = by_hand(
+        lm.params_from(
+            f1,
+            {
+                "axis1": lm.ParamToFit(prior),
+                **coaxial,
+                "s2": lm.ParamToFit(lm.LogNormal(math.log(s) + 0.2**2, 0.2)),
+            },
+        )
+    )
+    site = lm.run_locmofit(
+        lm.YeastEndocyticSite(),
+        locs,
+        precs,
+        axis=axis,
+        dtype="float64",
+        spacing=SPACING,
+    )
+    assert len(site["stages"]) == 2
+    assert site["stages"][0]["parameters"] == f1["parameters"]
+    assert (
+        site["parameters"]
+        == site["stages"][1]["parameters"]
+        == f2["parameters"]
+    )
+    first = site["stages"][0]
+    assert first["parameters"]["s2"] == s
+    assert first["components"][1]["kappa"] == pytest.approx(kappa)
+    assert first["parameters"]["sigma2"] == first["parameters"]["sigma1"]
+    assert site["parameters"]["x2"] == site["parameters"]["y2"] == 0
+    # its name, case-insensitive; what it refuses: 3D, an axis out of the image plane, params of its own, an axis for a model
+    named = lm.run_locmofit(
+        "Yeast endocytic site",
+        locs,
+        precs,
+        axis=axis,
+        dtype="float64",
+        spacing=SPACING,
+    )
+    assert named["parameters"] == site["parameters"]
+    for kwargs in (
+        dict(axis=axis, locs3=True),
+        dict(axis=(1.0, 0.0)),
+        dict(axis=axis, params={"r1": lm.ParamToFit(50.0)}),
+    ):
+        three = kwargs.pop("locs3", False)
+        with pytest.raises(ValueError):
+            lm.run_locmofit(
+                lm.YeastEndocyticSite(),
+                np.hstack([locs, locs[:, :1]]) if three else locs,
+                np.hstack([precs, precs[:, :1]]) if three else precs,
+                **kwargs,
+            )
+    with pytest.raises(ValueError):
+        lm.run_locmofit(lm.SpCapRing(), locs, precs, axis=axis)
