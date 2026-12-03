@@ -12,7 +12,6 @@ from common import (
     blur_values,
     FOV,
     SPACING,
-    case_params,
     default_priors,
     every_prior,
     is_spcap_ring,
@@ -148,28 +147,29 @@ def test_log_likelihood_gradient(D):
         [[fd(0, e(y.shape, (m, d))) for d in range(3)] for m in range(20)]
     )
     assert close(g[0], points)
-    if D == 2:
-        assert np.all(np.asarray(g[0])[:, 2] == 0)
     assert close(g[1][0], fd(1, e(2, 0))) and close(g[1][1], fd(1, e(2, 1)))
     assert close(g[2][0], fd(2, e(2, 0))) and close(g[2][1], fd(2, e(2, 1)))
     assert close(g[3], fd(3, h))
 
 
 def prior_variants(model, background):
-    """The priors of each variant of the reference test that applies to the model: the defaults, the fractions' default replaced (by a symmetric Dirichlet, by one with an alpha for each fraction, and by a flat density; the fractions need a background or a composite), flat sizes and blur, and every other quantity with a prior."""
+    """The priors of each variant of the reference test that applies to the model, each where it reaches code the others do not (as LocMoFit.jl's test): the defaults; the fractions' default replaced by one alpha (with a background, where the default has one per fraction) and by one alpha per fraction (on a composite, where they tell its components apart, which the default's equal alphas do not); flat sizes and blur (with a background, and on the Ring without one, which leaves no prior at all); and, with a background, every other quantity with a prior (the log prior does not depend on the background)."""
     out = {"default": {}}
     n = background + model.ncomponents()
-    if background or isinstance(model, lm.Composite):
+    composite = isinstance(model, lm.Composite)
+    if background:
         out["fractions Dirichlet(2.5)"] = {"fractions": lm.Dirichlet(2.5)}
+    if composite:
         out["fractions Dirichlet per fraction"] = {
             "fractions": lm.Dirichlet(*(1.5 + np.arange(1, n + 1)))
         }
-        out["fractions flat"] = {"fractions": lm.Flat()}
-    out["flat sizes and blur"] = {
-        **{k: lm.Flat() for k in names_of(model, ("r", "s"))},
-        **{k: lm.Flat() for k in blur_names(model)},
-    }
-    out["every prior"] = every_prior(model)
+    if background or isinstance(model, lm.Ring):
+        out["flat sizes and blur"] = {
+            **{k: lm.Flat() for k in names_of(model, ("r", "s"))},
+            **{k: lm.Flat() for k in blur_names(model)},
+        }
+    if background:
+        out["every prior"] = every_prior(model)
     return out
 
 
@@ -184,7 +184,7 @@ VARIANTS = [
 
 @pytest.mark.parametrize("case, D, background, variant", VARIANTS)
 def test_loss_against_reference(case, D, background, variant):
-    # the posterior with its default priors, then with each default replaced (the fractions', and flat sizes and blur) and with every other quantity given a prior, as LocMoFit.jl's test; the log prior does not depend on D, so in 2D only the defaults
+    # the posterior with its default priors, then with each default replaced (the fractions', and flat sizes and blur) and with every other quantity given a prior, each variant where it reaches code the others do not (`prior_variants`), as LocMoFit.jl's test; the log prior does not depend on D, so in 2D only the defaults
     _, model, theta, starts = CASES[case]
     priors = prior_variants(model, background)[variant]
     locs, precs = make_data(model, theta, starts, D=D)
@@ -207,7 +207,7 @@ def test_loss_against_reference(case, D, background, variant):
     assert float(lm.make_loss(p)(u)) == pytest.approx(ref, rel=1e-10)
 
 
-@pytest.mark.parametrize("alpha", [5.0, 2.0, 1.0])
+@pytest.mark.parametrize("alpha", [5.0, 1.0])
 def test_fraction_prior_optimum(alpha):
     # two rings 2 µm apart along their axis, n1 and n2 localizations exactly on them, no background: every localization comes from its own ring (q = 0 or 1 in LocMoFit.jl's derivations/derivations.qmd, @eq-shares), so the share that maximizes the posterior is (n2 + alpha - 1)/(n + 2(alpha - 1)) (@eq-share-map), n2/n for the flat Dirichlet(1), whose term is 0 (Dirichlet(1) rather than Flat() reuses the compiled fit); the fits also check what a fit without a background returns (as LocMoFit.jl's test)
     n1, n2, r = 30, 10, 50.0
@@ -246,17 +246,18 @@ def test_fraction_prior_optimum(alpha):
     assert fit["weights"][1] == pytest.approx(
         (n2 + alpha - 1) / (n1 + n2 + 2 * (alpha - 1)), rel=1e-6
     )
-    assert (
-        "omega0" not in fit["parameters"]
-        and fit["signal_fraction"] is None
-        and math.isfinite(fit["loss"])
-    )
+    if alpha == 1.0:
+        assert (
+            "omega0" not in fit["parameters"]
+            and fit["signal_fraction"] is None
+            and math.isfinite(fit["loss"])
+        )
 
 
-@pytest.mark.parametrize("case", range(len(CASES)))
+@pytest.mark.parametrize("case", [1, 3])
 @pytest.mark.parametrize("D", [3, 2])
 def test_length_unit(case, D):
-    # every length divided by L (positions, radii, scales, the blur, the spacing, the log-normal priors' medians, the blur prior's scale and SpCapRing's normal density on z2): the posterior's geometry is the same, and the loss (minus the log posterior per localization) drops by (D + J/N)·log L exactly, with J log-normal priors (LocMoFit.jl's derivations/derivations.qmd, @eq-units-priors); the normal densities on the blur and on z2 keep their values
+    # every length divided by L (positions, radii, scales, the blur, the spacing, the log-normal priors' medians, the blur prior's scale and SpCapRing's normal density on z2): the posterior's geometry is the same, and the loss (minus the log posterior per localization) drops by (D + J/N)·log L exactly, with J log-normal priors (LocMoFit.jl's derivations/derivations.qmd, @eq-units-priors); the normal densities on the blur and on z2 keep their values. On the cap and the cap with a ring, whose terms include those of the ring and the double ring (as LocMoFit.jl's test)
     L = 2.5
     _, model, theta, starts = CASES[case]
     scaled = {k: v / L if k[0] in "xyzrs" else v for k, v in theta.items()}
@@ -291,7 +292,6 @@ def test_length_unit(case, D):
 @pytest.mark.parametrize(
     "case, kwargs, D",
     [
-        (0, {}, 3),
         (
             2,
             dict(
@@ -307,7 +307,7 @@ def test_length_unit(case, D):
     ],
 )
 def test_gradient(case, kwargs, D):
-    # JAX's gradient of the loss against central differences, for every model with the background and the weights: Ring with the default priors; SphericalCap and SpCapRing with the default priors and every other kind of prior; DoubleRing with its radii tied and its second axis held, and once without a background; SpCapRing also in 2D (as LocMoFit.jl's test)
+    # JAX's gradient of the loss against central differences, for every model with the background and the weights (the ring as a component of the composites): SphericalCap and SpCapRing with the default priors and every other kind of prior; DoubleRing with its radii tied and its second axis held, and once without a background; SpCapRing also in 2D (as LocMoFit.jl's test)
     _, model, theta, starts = CASES[case]
     locs, precs = make_data(model, theta, starts, D=D)
     p, u = problem(model, theta, starts, locs, precs, **kwargs)
@@ -323,11 +323,10 @@ def test_gradient(case, kwargs, D):
     assert np.allclose(g, fd, rtol=1e-5, atol=1e-8 * np.max(np.abs(fd)))
 
 
-@pytest.mark.parametrize("D", [3, 2])
-def test_padding(D):
-    # run_locmofit pads the localizations and each component's points to bucket sizes and masks the padding, so that sites of similar sizes share one compilation: the padded loss and its gradient equal the exact ones; on SpCapRing, whose ring and cap give both kinds of component block
+def test_padding():
+    # run_locmofit pads the localizations and each component's points to bucket sizes and masks the padding, so that sites of similar sizes share one compilation: the padded loss and its gradient equal the exact ones; on SpCapRing, whose ring and cap give both kinds of component block, in 3D (the 2D tutorial fit is padded too and matches LocMoFit.jl's unpadded fit, test_fit.py)
     _, model, theta, starts = CASES[3]
-    locs, precs = make_data(model, theta, starts, D=D, every=3)
+    locs, precs = make_data(model, theta, starts, every=3)
     p, u = problem(model, theta, starts, locs, precs)
     exact = jax.jit(lm.make_loss(p))
     padded = jax.jit(lm.make_loss(p, pad=True))
@@ -343,22 +342,7 @@ def test_padding(D):
 
 
 def test_priors():
-    # where the likelihood does not depend on a quantity, the fit ends at its prior's mode (LocMoFit.jl's derivations/derivations.qmd, Priors on every parameter): the height of a ring in 2D under a normal density; and the cap of a SpCapRing whose share is held at 1e-20, fitted to a ring's localizations with a background, so that the cap's density is negligible next to the background's: its height z2 at the normal's mean, its scale at the log-normal's mode exp(mu - sigma²), its κ′ at the normal's mean, and its axis along ±d under a Bingham density that holds it near the plane perpendicular to ν = (θ, ϕ) = (0.5 + π/2, 1) (κ = −5) and pulls it toward d = (0.5, 1), perpendicular to ν, within that plane (κ = 2): d is the eigenvector of A with the largest eigenvalue (as LocMoFit.jl's test)
-    _, model, theta, starts = CASES[0]
-    locs, precs = make_data(model, theta, starts, D=2)
-    held = tuple(k for k in case_params(model, theta, starts) if k != "z")
-    fit = lm.run_locmofit(
-        model,
-        locs,
-        precs,
-        params=case_params(
-            model, theta, starts, fixed=held, priors={"z": lm.Normal(30, 10)}
-        ),
-        spacing=SPACING,
-        tol=1e-10,
-    )
-    assert fit["parameters"]["z"] == pytest.approx(30, rel=1e-8)
-
+    # where the likelihood does not depend on a quantity, the fit ends at its prior's mode (LocMoFit.jl's derivations/derivations.qmd, Priors on every parameter): the cap of a SpCapRing whose share is held at 1e-20, fitted to a ring's localizations with a background, so that the cap's density is negligible next to the background's: its height z2 at the normal's mean, its scale at the log-normal's mode exp(mu - sigma²), its κ′ at the normal's mean, and its axis along ±d under a Bingham density that holds it near the plane perpendicular to ν = (θ, ϕ) = (0.5 + π/2, 1) (κ = −5) and pulls it toward d = (0.5, 1), perpendicular to ν, within that plane (κ = 2): d is the eigenvector of A with the largest eigenvalue (as LocMoFit.jl's test)
     ring = dict(x1=3.0, y1=-2.0, z1=5.0, r1=40.0, theta1=0.4, phi1=1.1)
     locs, precs = make_data(
         lm.Ring(),

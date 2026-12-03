@@ -173,19 +173,26 @@ def test_fit_problem():
     } == {k: v for k, v in defaults.items() if k not in position}
 
 
+SIDE_AXIS = direction(math.pi / 2, 1.1)
+
+
+# each case a different branch: in 2D without an axis only the position, the same for every model of one or two parts, so once each; a composite of three parts gets only component 1's position, with or without an axis; a cap first in a composite takes SpCapRing's names
 @pytest.mark.parametrize(
-    "model",
+    "model, D, axis",
     [
-        lm.Ring(),
-        lm.SphericalCap(),
-        lm.DoubleRing(),
-        lm.SpCapRing(),
-        lm.Composite(lm.SphericalCap(), lm.Ring()),
-        lm.Composite(lm.Ring(), lm.Ring(), lm.Ring()),
+        (lm.Ring(), 3, None),
+        (lm.Ring(), 2, None),
+        (lm.Ring(), 2, SIDE_AXIS),
+        (lm.SphericalCap(), 3, None),
+        (lm.SphericalCap(), 2, SIDE_AXIS),
+        (lm.DoubleRing(), 3, None),
+        (lm.DoubleRing(), 2, None),
+        (lm.DoubleRing(), 2, SIDE_AXIS),
+        (lm.SpCapRing(), 3, None),
+        (lm.SpCapRing(), 2, SIDE_AXIS),
+        (lm.Composite(lm.Ring(), lm.Ring(), lm.Ring()), 3, None),
+        (lm.Composite(lm.Ring(), lm.Ring(), lm.Ring()), 2, None),
     ],
-)
-@pytest.mark.parametrize(
-    "D, axis", [(3, None), (2, None), (2, direction(math.pi / 2, 1.1))]
 )
 def test_start_names(model, D, axis):
     # start_names lists what estimate_start gives, so that fit_problem can skip it when all of them are given; in 2D with an axis in the image plane, everything but the height

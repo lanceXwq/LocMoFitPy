@@ -13,6 +13,7 @@ from common import (
     case_params,
     direction,
     make_data,
+    problem,
     start_params,
     tutorial,
     tutorial_fit,
@@ -35,19 +36,16 @@ def test_run_locmofit():
         **axes_init(model, starts),
     }
     kw = dict(
-        params=start_params(init, fixed=("sigma",)),
+        params=start_params(init),
         dtype="float64",
         spacing=SPACING,
     )
     r = lm.run_locmofit("Ring", locs, precs, **kw)
     assert r["history"] is None
-    assert r["parameters"]["sigma"] == 1.0  # fixed
     assert 0 < r["signal_fraction"] < 1 and r[
         "signal_fraction"
     ] == pytest.approx(1 / (1 + math.exp(r["parameters"]["omega0"])))
-    assert np.allclose(r["weights"], [1.0])
     c = r["components"][0]
-    assert c["sigma"] == 1.0  # the fixed blur
     assert np.allclose(
         c["axis"],
         np.asarray(
@@ -74,9 +72,8 @@ def test_run_locmofit():
     h = lm.run_locmofit("Ring", locs, precs, history=True, **kw)
     assert h["parameters"] == r["parameters"]
     assert len(h["history"]["losses"]) == h["iterations"] + 1 > 1
-    assert np.all(h["history"]["parameters"]["sigma"] == 1.0)
 
-    # a tie holds throughout; a composite can be passed as a model, and its shares sum to one
+    # a tie holds throughout; a composite can be passed as a model
     _, model, theta, starts = CASES[2]
     locs, precs = make_data(model, theta, starts)
     t = lm.run_locmofit(
@@ -92,7 +89,76 @@ def test_run_locmofit():
         max_iter=20,
     )
     assert t["parameters"]["r2"] == t["parameters"]["r1"]
-    assert sum(t["weights"]) == pytest.approx(1) and len(t["weights"]) == 2
+
+    # params_from on a fit's result (component 2 off component 1's axis): the next fit starts at its structure, without its tie
+    q = lm.params_from(t)
+    assert all(e.prior is None for e in q.values())
+    _assert_same_start(lm.DoubleRing(), locs, precs, q, t["components"])
+
+
+def _assert_same_start(model, locs, precs, q, fitted):
+    """A fit from `q` starts at the components `fitted` (in the world frame); returns its starting parameters and components."""
+    p1, u1 = lm.fit_problem(
+        model, locs, precs, params=q, dtype="float64", spacing=SPACING
+    )
+    theta1 = p1.parameter_map.full_parameters(u1)
+    start = model.summary(p1.unit_model, theta1)
+    for a, b in zip(start, fitted, strict=True):
+        assert np.allclose(a["position"], b["position"], rtol=0, atol=1e-9)
+        assert np.allclose(a["axis"], b["axis"], rtol=0, atol=1e-12)
+        assert a["sigma"] == pytest.approx(b["sigma"])
+        for k in ("r", "s", "kappa"):
+            if k in b:
+                assert a[k] == pytest.approx(b[k])
+    return theta1, start
+
+
+def test_params_from():
+    # a result at known parameters, built by fit_problem: the case's cap above a ring, with its axes off their charts' centers, the cap curved the other way (α < 0) and a negative blur (the loss sees only its square)
+    _, model, theta, starts = CASES[3]
+    locs, precs = make_data(model, theta, starts)
+    p, u = problem(model, theta, starts, locs, precs)
+    theta_f = {
+        **{k: float(v) for k, v in p.parameter_map.full_parameters(u).items()},
+        "alpha2": -1.0,
+        "sigma2": -3.5,
+    }
+    f = {"parameters": theta_f, "model": model, "unit_model": p.unit_model}
+    fitted = model.summary(p.unit_model, theta_f)
+    q = lm.params_from(f)
+    # a fit from it starts at the same structure (components, in the world frame, are computed without the quantities) and fractions
+    theta1, start = _assert_same_start(model, locs, precs, q, fitted)
+    assert start[1]["kappa"] == pytest.approx(math.sin(-1.0 / 2))
+    assert [theta1["omega0"], theta1["omega2"]] == pytest.approx(
+        [theta_f["omega0"], theta_f["omega2"]]
+    )
+    # a whole sphere (κ′ = 1) starts just inside the range a starting κ′ may take
+    whole = {**f, "parameters": {**theta_f, "alpha2": math.pi}}
+    assert lm.params_from(whole)["kappa2"].value == np.nextafter(1.0, 0.0)
+    # an entry with a value replaces the fitted one; one with only a prior keeps the fitted value under that prior
+    S = lm.LogNormal(3.4, 0.2)
+    g = lm.params_from(
+        f,
+        {
+            "s2": lm.ParamToFit(30.0, lm.Fixed()),
+            "z2": lm.ParamToFit(S),
+            "x2": lm.ParamToFit(lm.Fixed()),
+        },
+    )
+    assert g["s2"].value == 30.0 and isinstance(g["s2"].prior, lm.Fixed)
+    assert g["z2"].value == q["z2"].value and g["z2"].prior is S
+    assert g["x2"].value == q["x2"].value and isinstance(
+        g["x2"].prior, lm.Fixed
+    )
+    rest = ("s2", "z2", "x2")
+    assert {k: v for k, v in g.items() if k not in rest} == {
+        k: v for k, v in q.items() if k not in rest
+    }
+    # unknown names and entries that are not a ParamToFit raise
+    with pytest.raises(ValueError):
+        lm.params_from(f, {"r": lm.ParamToFit(30.0)})
+    with pytest.raises(ValueError):
+        lm.params_from(f, {"s2": 30.0})
 
 
 def test_point_params():

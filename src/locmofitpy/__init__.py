@@ -10,7 +10,7 @@ from .models import (
     list_models,
 )
 from .parameters import ParameterMap
-from .pipeline import fit_problem, run_locmofit
+from .pipeline import fit_problem, params_from, run_locmofit
 from .priors import (
     Dirichlet,
     Fixed,
@@ -26,6 +26,7 @@ from .priors import (
 
 __all__ = [
     "run_locmofit",
+    "params_from",
     "fit_problem",
     "make_loss",
     "log_likelihood",

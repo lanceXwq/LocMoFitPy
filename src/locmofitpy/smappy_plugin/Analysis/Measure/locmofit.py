@@ -294,7 +294,7 @@ def figure(positions: np.ndarray, points: np.ndarray) -> Plot:
 def yeast_staged(
     lmf, positions, precisions, axis, **options
 ) -> tuple[dict, list[dict]]:
-    """The staged protocol of the yeast LateSites fits (LocMoFit.jl's DESIGN.md, The cap's priors; `../results/LocMoFit.jl/cap_curvature_prior_2026-12-02/fit.jl`, staged), for a `SpCapRing` in 2D: the axis `axis` (along the ROI's frame's −y) under a Bingham density that holds it in the image plane and its turn to about 25°, the ring's position and radius, the cap's distance `z2` along the axis and the shares from LocMoFitPy's side-view estimate along it, the cap coaxial with the ring throughout; stage 1 holds the cap as a 40 nm half-sphere and ties the blurs, stage 2 frees the cap's shape (its `s2` under a log-normal with its mode at `YEAST_S2` and spread 0.2) and the blurs, from stage 1's fit, the cap's shape again from the half-sphere. `lmf` is the `locmofitpy` module, `options` go to every `run_locmofit`. The last stage's result and both."""
+    """The staged protocol of the yeast LateSites fits (LocMoFit.jl's DESIGN.md, The cap's priors; `../results/LocMoFit.jl/cap_curvature_prior_2026-12-02/fit.jl`, staged), for a `SpCapRing` in 2D: the axis `axis` (along the ROI's frame's −y) under a Bingham density that holds it in the image plane and its turn to about 25°, the ring's position and radius, the cap's distance `z2` along the axis and the shares from LocMoFitPy's side-view estimate along it, the cap coaxial with the ring throughout; stage 1 holds the cap as a 40 nm half-sphere and ties the blurs, stage 2 frees the cap's shape (its `s2` under a log-normal with its mode at `YEAST_S2` and spread 0.2) and the blurs, from stage 1's fit (`params_from`). `lmf` is the `locmofitpy` module, `options` go to every `run_locmofit`. The last stage's result and both."""
     P, F = lmf.ParamToFit, lmf.Fixed()
     theta, phi = axis
     axis_prior = lmf.Bingham(
@@ -312,30 +312,6 @@ def yeast_staged(
         "sigma2": P(lmf.Tied("sigma1")),
     }
 
-    def free(fit: dict) -> dict:
-        t, ring = fit["parameters"], fit["components"][0]
-        signal, shares = fit["signal_fraction"], fit["weights"]
-        return {
-            "x1": P(float(t["x1"])),
-            "y1": P(float(t["y1"])),
-            "z1": P(float(t["z1"])),
-            "r1": P(abs(float(t["r1"]))),
-            "axis1": P((float(ring["theta"]), float(ring["phi"])), axis_prior),
-            "z2": P(float(t["z2"])),
-            **coaxial,
-            "sigma1": P(abs(float(t["sigma1"]))),
-            "sigma2": P(abs(float(t["sigma2"]))),
-            "fractions": P(
-                (
-                    1 - signal,
-                    signal * float(shares[0]),
-                    signal * float(shares[1]),
-                )
-            ),
-            "s2": P(YEAST_S2, size_prior),
-            "kappa2": P(kappa0),
-        }
-
     point_params = {"r1": 50.0, "s2": YEAST_S2}
     fits = [
         lmf.run_locmofit(
@@ -352,7 +328,11 @@ def yeast_staged(
             "SpCapRing",
             positions,
             precisions,
-            params=free(fits[0]),
+            # everything from stage 1's fit (the cap's shape: its held half-sphere), freed, with the axis's prior, the cap coaxial and its size under the log-normal
+            params=lmf.params_from(
+                fits[0],
+                {"axis1": P(axis_prior), **coaxial, "s2": P(size_prior)},
+            ),
             point_params=point_params,
             **options,
         )
