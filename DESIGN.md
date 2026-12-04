@@ -99,6 +99,8 @@ The port of LocMoFit.jl's `estimate_start` (`start.py`); the choices, and the mi
 
 **A side view in 2D** (2026-12-03, on the branch `start-2d`; the estimate, its choices and its evaluation in LocMoFit.jl's `DESIGN.md`, A side view in 2D). The same steps on one axis, in NumPy: on the 100 simulated SpCapRing side views of LocMoFit.jl's evaluation, with the axis exact and 15° off, and on the 20 yeast LateSites ROIs, every estimate has the same names as LocMoFit.jl's and the same values to 4·10⁻¹⁵ relative (scratch comparison, 2026-12-03); the tests compare 2D side views of the tutorial ring and cap with a ring. It costs 76 µs per site (SpCapRing, about 110 localizations), against 21 µs in LocMoFit.jl.
 
+**A start that turns with the site** (2026-12-04, on the branch `geometric-median`; why and the measurements in LocMoFit.jl's `DESIGN.md`, A start that turns with the site). The selection is centered on the geometric median, as in LocMoFit.jl. On the 20 yeast ROIs, the structure *yeast endocytic site* gives the same fit in the image's frame (as through SMAPpy) and in the site's (`../results/LocMoFitPy/geometric_median_2026-12-04/yeast.txt`). The iteration in NumPy makes the 2D side-view estimate of SpCapRing 0.41 ms per yeast site instead of 0.07 ms (`estimate_time.txt` there), under 0.1% of the site's fit. The plugin's version is 10 since.
+
 **Point counts.** A start estimated per site gives every site its own point count unless `point_params` is set, and so many more compilations (the section on `point_params`).
 
 ## The share prior (the port, 2026-11-14; last reviewed 2026-11-14)

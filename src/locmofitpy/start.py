@@ -175,12 +175,27 @@ class Frame:
     center: np.ndarray
 
 
+def geometric_median(X, tol: float = 1e-6, max_iter: int = 1000) -> np.ndarray:
+    """The point with the least summed distance to the rows of `X` (LocMoFit.jl's derivations/derivations.qmd, @eq-start-geometric-median), by Weiszfeld's iteration (@eq-start-weiszfeld) from their mean, on the positions relative to that mean, until a step is shorter than `tol` (nm), at most `max_iter` steps; it stops where it lands on a row. As LocMoFit.jl's `geometric_median`."""
+    mu = X.mean(axis=0)
+    Y = X - mu
+    m = np.zeros(X.shape[1])
+    for _ in range(max_iter):
+        d = np.sqrt(((Y - m) ** 2).sum(axis=1))
+        if np.any(d == 0):
+            break
+        step = (Y / d[:, None]).sum(axis=0) / (1 / d).sum() - m
+        m = m + step
+        if math.sqrt((step**2).sum()) < tol:
+            break
+    return m + mu
+
+
 def site_frame(locs, loc_precisions) -> Frame | None:
-    """The localizations within twice the median distance from their coordinate-wise median, weighted by the inverse of each one's summed precision variance (normalized to sum to 1). None with fewer than 4 left."""
+    """The localizations within twice the median distance from their geometric median (so that the same are kept wherever the site lies and however it is turned), weighted by the inverse of each one's summed precision variance (normalized to sum to 1). None with fewer than 4 left."""
     X = np.asarray(locs, dtype=float)
     V = np.asarray(loc_precisions, dtype=float) ** 2
-    med = np.median(X, axis=0)
-    dist = np.sqrt(((X - med) ** 2).sum(axis=1))
+    dist = np.sqrt(((X - geometric_median(X)) ** 2).sum(axis=1))
     keep = dist < 2 * np.median(dist)
     if keep.sum() < 4:
         return None

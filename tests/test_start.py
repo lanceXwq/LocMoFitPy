@@ -279,6 +279,48 @@ def test_side_view_two_parts():
     assert tuple(e) == ("x1", "y1")
 
 
+def test_geometric_median():
+    # of an isosceles triangle with vertices (±1, 0) and (0, 2), all its angles below 120°, the Fermat point, on the axis of symmetry where the base subtends 120°: (0, 1/√3). Weiszfeld's iteration converges linearly, so the error is a fixed multiple of the last step (here half of it): to 10⁻¹¹ with steps down to 10⁻¹² (as LocMoFit.jl's test)
+    m = start.geometric_median(
+        np.array([[-1.0, 0.0], [1.0, 0.0], [0.0, 2.0]]), tol=1e-12
+    )
+    assert m == pytest.approx([0, 1 / math.sqrt(3)], abs=1e-11)
+
+
+def test_start_turns_with_the_site():
+    # the localizations kept, and so the start, turn and shift with the site: a cap above a ring (test_side_view_two_parts) with errors of up to 8 nm and 60 background localizations within 300 nm, turned by β = 2.3 about the origin and moved 40 µm off it, along the turned axis; the start's shape is the same and its position turned and moved, up to rounding (the median decides only which localizations are kept). As LocMoFit.jl's test
+    c1 = C - 50 * N_SIDE
+    ring = side((R_SIDE @ (50 * unit_ring(np.float64, J * A)).T).T + c1)
+    both = np.vstack([ring, side_cap(1.0, c1 + 100 * N_SIDE)])
+    sub = both[::20]
+    noise = np.array(
+        [[pseudo(d + 30, i) for d in (1, 2)] for i in range(1, len(sub) + 1)]
+    )
+    background = np.array(
+        [[300 * pseudo(d + 40, i) for d in (1, 2)] for i in range(1, 61)]
+    )
+    noisy = np.vstack([sub + 8 * noise, background + C[:2]])
+    beta, t = 2.3, np.array([4e4, -3e4])
+    Q = np.array(
+        [[math.cos(beta), -math.sin(beta)], [math.sin(beta), math.cos(beta)]]
+    )
+    moved = noisy @ Q.T + t
+    P = np.full(noisy.shape, 5.0)
+    e = estimate_start(lm.SpCapRing(), noisy, P, N_SIDE)
+    em = estimate_start(
+        lm.SpCapRing(), moved, P, np.array([*(Q @ N_SIDE[:2]), 0.0])
+    )
+    kept = len(start.site_frame(noisy, P).c)
+    assert len(start.site_frame(moved, P).c) == kept < len(noisy)
+    assert [em["x1"], em["y1"]] == pytest.approx(
+        Q @ [e["x1"], e["y1"]] + t, abs=1e-6
+    )
+    assert math.cos(em["phi1"] - e["phi1"] - beta) == pytest.approx(1)
+    assert em["theta1"] == pytest.approx(e["theta1"])
+    for k in ("r1", "z2", "s2", "alpha2", "omega2"):
+        assert em[k] == pytest.approx(e[k], rel=1e-8, abs=1e-10)
+
+
 @pytest.mark.parametrize(
     "case, model, D",
     [
