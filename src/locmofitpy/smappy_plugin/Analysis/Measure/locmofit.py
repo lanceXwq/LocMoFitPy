@@ -1,8 +1,8 @@
 """LocMoFit: a geometric model fitted to the localizations of a site, as a SMAPpy plugin.
 
-Part of LocMoFitPy, outside SMAPpy's package: SMAPpy scans this folder (`locmofitpy/smappy_plugin`) once it is one of its plugin roots, which `python -m locmofitpy.smappy_setup` makes it. The fit is LocMoFitPy's `run_locmofit`; this file only maps SMAPpy's table and region onto it and the result back onto region values.
+Part of LocMoFitPy, outside SMAPpy's package: SMAPpy scans this folder (`locmofitpy/smappy_plugin`) because LocMoFitPy names it in the entry point group `smappy.plugin_roots`, or, in a SMAPpy that does not read that group, once `python -m locmofitpy.smappy_setup` has added it to the plugin roots. The fit is LocMoFitPy's `run_locmofit`; this file only maps SMAPpy's table and region onto it and the result back onto region values.
 
-**Updates.** LocMoFitPy, this file with it, comes from the head of its GitHub repository's main branch: before the first fit of each SMAPpy session unless SMAPpy's automatic update check is off (*Preferences > General*); with it off, LocMoFitPy is updated by installing it into SMAPpy's Python again, as at the start. The new version is installed before anything of LocMoFitPy is imported, so the fit runs on it at once. An editable install (a checkout) is never updated here. This file reads only the standard library and SMAPpy until the fit, because what it imports of LocMoFitPy would stay the old version until SMAPpy restarts.
+**Updates.** LocMoFitPy, this file with it, is brought to its newest release on PyPI before the first fit of each SMAPpy session, unless SMAPpy's automatic update check is off (*Preferences > General*); with it off, LocMoFitPy is updated by `pip install --upgrade LocMoFitPy` in SMAPpy's Python. A copy installed from GitHub (as before the releases) is replaced by the release. The new version is installed before anything of LocMoFitPy is imported, so the fit runs on it at once. An editable install (a checkout) is never updated here. This file reads only the standard library and SMAPpy until the fit, because what it imports of LocMoFitPy would stay the old version until SMAPpy restarts.
 
 **Compilations.** A fit compiles once per setup and size class in a session (LocMoFitPy's `DESIGN.md`). Those compilations are kept on disk in JAX's persistent compilation cache, in the folder `locmofit_jax_cache` of SMAPpy's configuration folder, so a later session loads them instead of compiling again; a folder already set in JAX_COMPILATION_CACHE_DIR is kept.
 
@@ -28,6 +28,7 @@ import importlib.util
 import json
 import math
 import subprocess
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from importlib import metadata
@@ -46,56 +47,60 @@ MODELS = ["Ring", "SphericalCap", "DoubleRing", "SpCapRing", *STRUCTURES]
 FIGURE_POINTS = 3000
 
 DISTRIBUTION = "LocMoFitPy"
-REPOSITORY = "https://github.com/lanceXwq/LocMoFitPy"
-BRANCH = "main"
-HEAD = f"https://api.github.com/repos/lanceXwq/LocMoFitPy/commits/{BRANCH}"
-MISSING = f"LocMoFit needs LocMoFitPy: install it into SMAPpy's Python from git+{REPOSITORY}"
-_asked = False  # whether this session has asked GitHub yet
+RELEASES = f"https://pypi.org/pypi/{DISTRIBUTION}/json"
+MISSING = f"LocMoFit needs LocMoFitPy: install it into SMAPpy's Python (pip install {DISTRIBUTION})"
+_asked = False  # whether this session has asked PyPI yet
 JAX_CACHE = "locmofit_jax_cache"  # a folder in SMAPpy's configuration folder
 IN_PLANE = -1000.0  # the Watson girdle's kappa on an axis started from the ROI's angle: its tilt out of the image plane has SD 1/sqrt(2000) rad, about 1.3 degrees
 
 
-def installed_source() -> tuple[bool, str | None, bool]:
-    """Whether LocMoFitPy is installed, the commit it was installed from (None when not from git), and whether it is an editable install, from its package metadata without importing it."""
+def installed_source() -> tuple[str | None, bool, bool]:
+    """The installed version of LocMoFitPy (None when it is not installed), whether it was installed from a URL rather than from PyPI (a GitHub commit, a checkout or a wheel file), and whether it is an editable install, from its package metadata without importing it."""
     try:
-        text = metadata.distribution(DISTRIBUTION).read_text("direct_url.json")
+        distribution = metadata.distribution(DISTRIBUTION)
     except metadata.PackageNotFoundError:
-        return False, None, False
+        return None, False, False
+    text = distribution.read_text("direct_url.json")
     info = json.loads(text) if text else {}
-    commit = info.get("vcs_info", {}).get("commit_id")
-    return True, commit, bool(info.get("dir_info", {}).get("editable"))
+    editable = bool(info.get("dir_info", {}).get("editable"))
+    return distribution.version, bool(info), editable
 
 
-def newest_commit(timeout: float = 5.0) -> str:
-    """The commit at the head of LocMoFitPy's main branch on GitHub."""
+def newest_release(timeout: float = 5.0) -> str | None:
+    """The newest release of LocMoFitPy on PyPI; None while there is none."""
     request = urllib.request.Request(
-        HEAD,
-        headers={
-            "Accept": "application/vnd.github.sha",
-            "User-Agent": "smappy-locmofit",
-        },
+        RELEASES, headers={"User-Agent": "smappy-locmofit"}
     )
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        return response.read().decode().strip()
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.load(response)["info"]["version"]
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
 
 
 def update_locmofitpy(report) -> str:
-    """Install the head of LocMoFitPy's main branch when LocMoFitPy is missing or installed from another commit, with SMAPpy's own installer (this Python's pip, else uv's pip aimed at it); what was done, in a sentence. An editable install is left alone."""
-    installed, commit, editable = installed_source()
+    """Install LocMoFitPy's newest release from PyPI when the installed copy is another version or was not installed from PyPI (an install from GitHub, as before the releases), with SMAPpy's own installer (this Python's pip, else uv's pip aimed at it); what was done, in a sentence. An editable install is left alone."""
+    version, from_url, editable = installed_source()
     if editable:
         return "LocMoFitPy is an editable install (a checkout), so it is not updated here: update the checkout with git pull"
-    newest = newest_commit()
-    if installed and commit == newest:
-        return f"LocMoFitPy is up to date ({newest[:7]})"
+    newest = newest_release()
+    if newest is None:
+        return "LocMoFitPy has no release on PyPI yet, so it is not updated"
+    if version == newest and not from_url:
+        return f"LocMoFitPy is up to date ({newest})"
     from smappy.torch_install import installer
 
-    report(f"installing LocMoFitPy {newest[:7]} from GitHub")
+    # pip and uv both count a copy from a URL as the release of the same version and keep it under --upgrade; only a forced reinstall replaces it, and of LocMoFitPy alone, since its dependencies are the release's
+    how = (
+        ["--force-reinstall", "--no-deps"]
+        if version == newest
+        else ["--upgrade"]
+    )
+    report(f"installing LocMoFitPy {newest} from PyPI")
     done = subprocess.run(
-        [
-            *installer(),
-            "--upgrade",
-            f"{DISTRIBUTION} @ git+{REPOSITORY}@{newest}",
-        ],
+        [*installer(), *how, f"{DISTRIBUTION}=={newest}"],
         capture_output=True,
         text=True,
     )
@@ -104,7 +109,7 @@ def update_locmofitpy(report) -> str:
             f"installing LocMoFitPy failed:\n{done.stderr or done.stdout}"
         )
     importlib.invalidate_caches()
-    return f"LocMoFitPy {newest[:7]} installed"
+    return f"LocMoFitPy {newest} installed"
 
 
 def use_compilation_cache() -> None:
@@ -460,7 +465,7 @@ class LocMoFit(Plugin):
             try:
                 ctx.report(update_locmofitpy(ctx.report))
             except (OSError, RuntimeError) as error:
-                # offline, GitHub slow, or the install failed: fit with what is installed
+                # offline, PyPI slow, or the install failed: fit with what is installed
                 ctx.report(f"LocMoFitPy was not updated: {error}")
         if importlib.util.find_spec("locmofitpy") is None:
             raise ValueError(MISSING)
