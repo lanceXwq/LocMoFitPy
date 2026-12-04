@@ -13,15 +13,15 @@ LocMoFitPy is the Python port of [LocMoFit.jl](https://github.com/lanceXwq/LocMo
 
 ## Installation
 
-Install it from GitHub with pip, into Python 3.12 to 3.15:
+Install it from PyPI with pip, into Python 3.12 to 3.15:
 
 ```sh
-pip install "LocMoFitPy @ git+https://github.com/lanceXwq/LocMoFitPy"
+pip install LocMoFitPy
 ```
 
-On Linux with an NVIDIA GPU, add JAX's CUDA support with the `cuda12` or `cuda13` extra (`"LocMoFitPy[cuda12] @ git+…"`). To develop it, clone the repository and use [pixi](https://pixi.sh): `pixi run -e dev python -m pytest tests -k "not cuda12"` runs the tests.
+On Linux with an NVIDIA GPU, add JAX's CUDA support with the `cuda12` or `cuda13` extra (`pip install "LocMoFitPy[cuda12]"`). The newest code, ahead of the releases, installs from GitHub: `pip install "LocMoFitPy @ git+https://github.com/lanceXwq/LocMoFitPy"`. To develop it, clone the repository and use [pixi](https://pixi.sh): `pixi run -e dev python -m pytest tests -k "not cuda12"` runs the tests.
 
-To use it in SMAPpy, install it into SMAPpy's Python and run `python -m locmofitpy.smappy_setup` once with that Python; the *LocMoFit* plugin then appears in SMAPpy and keeps LocMoFitPy up to date from GitHub.
+LocMoFitPy ships the *LocMoFit* plugin for SMAPpy, which keeps LocMoFitPy at its newest release. Once installed into SMAPpy's Python, it appears in SMAPpy's Plugins menu under *Analysis > Measure*; in a SMAPpy that does not find it there, run `python -m locmofitpy.smappy_setup` once with SMAPpy's Python.
 
 ## Example
 

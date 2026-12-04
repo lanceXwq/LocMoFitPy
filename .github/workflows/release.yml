@@ -1,0 +1,21 @@
+name: Release
+# A tag vX.Y.Z publishes version X.Y.Z to PyPI, by trusted publishing (no token: PyPI trusts this workflow in the environment `pypi`). Tag a commit of main whose CI passed, after setting its version in pyproject.toml (AGENTS.md, Releasing).
+on:
+  push:
+    tags: ['v*']
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write # trusted publishing
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag is the version in pyproject.toml
+        run: |
+          version=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, but pyproject.toml says $version"; exit 1; }
+      - run: pipx run build
+      - uses: pypa/gh-action-pypi-publish@release/v1
