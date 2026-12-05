@@ -21,7 +21,34 @@ pip install LocMoFitPy
 
 On Linux with an NVIDIA GPU, add JAX's CUDA support with the `cuda12` or `cuda13` extra (`pip install "LocMoFitPy[cuda12]"`). The newest code, ahead of the releases, installs from GitHub: `pip install "LocMoFitPy @ git+https://github.com/lanceXwq/LocMoFitPy"`. To develop it, clone the repository and use [pixi](https://pixi.sh): `pixi run -e dev python -m pytest tests -k "not cuda12"` runs the tests.
 
-LocMoFitPy ships the *LocMoFit* plugin for SMAPpy, which keeps LocMoFitPy at its newest release. Once installed into SMAPpy's Python, it appears in SMAPpy's Plugins menu under *Analysis > Measure*; in a SMAPpy that does not find it there, run `python -m locmofitpy.smappy_setup` once with SMAPpy's Python.
+### In SMAPpy
+
+LocMoFitPy ships the *LocMoFit* plugin for [SMAPpy](https://github.com/ries-lab/SMAPpy). Install LocMoFitPy into SMAPpy's Python, then run `locmofitpy.smappy_setup` once with that Python, which tells SMAPpy where the plugin is. Close SMAPpy first.
+
+If SMAPpy is installed as a uv tool (as SMAPpy's installation guide does it), on macOS or Linux:
+
+```sh
+uv tool install --python 3.13 smappy-smlm --with LocMoFitPy
+"$(uv tool dir)/smappy-smlm/bin/python" -m locmofitpy.smappy_setup
+```
+
+On Windows (PowerShell):
+
+```powershell
+uv tool install --python 3.13 smappy-smlm --with LocMoFitPy
+& "$(uv tool dir)\smappy-smlm\Scripts\python.exe" -m locmofitpy.smappy_setup
+```
+
+The first line works whether SMAPpy is installed already or not, and records LocMoFitPy with SMAPpy, so that SMAPpy's *Help > Check for updates… > Update and restart* keeps it. A plain `uv tool upgrade smappy-smlm`, or `uv tool install smappy-smlm` without `--with LocMoFitPy`, removes it again. The first line also removes a PyTorch that SMAPpy's *Install PyTorch* put there; install it again from SMAPpy if you learn PSFs.
+
+If SMAPpy is installed with pip, in its environment:
+
+```sh
+python -m pip install LocMoFitPy
+python -m locmofitpy.smappy_setup
+```
+
+The plugin is then in SMAPpy's Plugins menu under *Analysis > Measure > LocMoFit*. Before the first fit of each SMAPpy session it installs LocMoFitPy's newest release from PyPI if there is a newer one, unless SMAPpy's automatic update check is off (*Preferences > General*); then update it with `pip install --upgrade LocMoFitPy` in SMAPpy's Python. Once SMAPpy finds plugins shipped in packages by itself (proposed to SMAPpy), `smappy_setup` will no longer be needed.
 
 ## Example
 
