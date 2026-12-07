@@ -1,24 +1,22 @@
-"""LocMoFit: a geometric model fitted to the localizations of a site, as a SMAPpy plugin.
+"""LocMoFit: a geometric model fitted to the localizations of a site, as a SMAPpy plugin. Part of LocMoFitPy, outside SMAPpy's package: SMAPpy scans this folder (`locmofitpy/smappy_plugin`) through LocMoFitPy's entry point `smappy.plugin_roots`, or, in SMAPpy 0.7.14 and earlier, once `python -m locmofitpy.smappy_setup` has added it to its plugin roots. The fit is LocMoFitPy's `run_locmofit`; this file maps SMAPpy's table and region onto it and the result back. Design and history: LocMoFitPy's DESIGN.md (The SMAPpy plugin).
 
-Part of LocMoFitPy, outside SMAPpy's package: SMAPpy scans this folder (`locmofitpy/smappy_plugin`) because LocMoFitPy names it in the entry point group `smappy.plugin_roots`, or, in a SMAPpy that does not read that group, once `python -m locmofitpy.smappy_setup` has added it to the plugin roots. The fit is LocMoFitPy's `run_locmofit`; this file only maps SMAPpy's table and region onto it and the result back onto region values.
+**Updates.** Before the first fit of each SMAPpy session, unless SMAPpy's automatic update check is off (*Preferences > General*), LocMoFitPy is brought to its newest release on PyPI (a copy from GitHub is replaced too; an editable install is left alone). It is installed before anything of LocMoFitPy is imported, so this file reads only the standard library, NumPy and SMAPpy until then.
 
-**Updates.** LocMoFitPy, this file with it, is brought to its newest release on PyPI before the first fit of each SMAPpy session, unless SMAPpy's automatic update check is off (*Preferences > General*); with it off, LocMoFitPy is updated by `pip install --upgrade LocMoFitPy` in SMAPpy's Python. A copy installed from GitHub (as before the releases) is replaced by the release. The new version is installed before anything of LocMoFitPy is imported, so the fit runs on it at once. An editable install (a checkout) is never updated here. This file reads only the standard library and SMAPpy until the fit, because what it imports of LocMoFitPy would stay the old version until SMAPpy restarts.
+**Compilations** are kept on disk in JAX's persistent compilation cache, in `locmofit_jax_cache` in SMAPpy's configuration folder, unless JAX_COMPILATION_CACHE_DIR names another.
 
-**Compilations.** A fit compiles once per setup and size class in a session (LocMoFitPy's `DESIGN.md`). Those compilations are kept on disk in JAX's persistent compilation cache, in the folder `locmofit_jax_cache` of SMAPpy's configuration folder, so a later session loads them instead of compiling again; a folder already set in JAX_COMPILATION_CACHE_DIR is kept.
+**Per region.** It runs on the view, once per ROI, or once per cluster; the fitted values become columns of the region table.
 
-**Per region.** `per_region = True`: it runs on the view, once per ROI, or once per cluster, and the fitted values become columns of the region table, so *Filter ROIs*, *Sort ROIs*, histograms and *Regions to column* use them.
+**The data.** Positions `x_nm`, `y_nm`, and `z_nm` with `z_err_nm` (a 3D fit; otherwise 2D). Precisions `x_err_nm`, `y_err_nm`, else `xy_err_nm` for both. The table is the one the layer shows: blinks on a grouped layer.
 
-**The data.** Positions are `x_nm`, `y_nm` and, with `z_err_nm`, `z_nm` (a 3D fit; otherwise 2D, from the first two coordinates of the model). The precisions are `x_err_nm` and `y_err_nm` where the table has them, else `xy_err_nm` for both. The table is the one the layer shows: blinks on a grouped layer, localizations on an ungrouped one.
+**The field of view** (the background's volume): what the localizations were cut to, the ROI, else the drawn ROI and the 3D view's slab; in 3D times *depth*, else the slab's thickness, else the ROI's size. With neither, LocMoFitPy's default, the localizations' bounding box.
 
-**The field of view.** The background is uniform over the field of view, so its volume enters the likelihood. It is what the localizations were cut to: in a run per ROI the ROI, and on the view the ROI drawn on it and, while plugins use the slab, the 3D view's slab. Its area is the ROI's, else the slab's footprint; in 3D times a depth: *depth*, or for 0 the slab's thickness, else the ROI's size, as SMAP's LocMoFit takes its height. With neither (a cluster, or the view uncut), LocMoFitPy's default, the localizations' bounding box.
+**Starting values and priors.** LocMoFitPy's own: estimated from the localizations, every quantity free under its default prior. In 2D, in an ROI whose angle has been set, the axis starts in the image plane at the ROI's angle − 90° (the frame's −y: a line drawn along the membrane puts the cell's side there) and is held near that plane by `Watson(0, 0, IN_PLANE)`; the rest of the start is estimated along it (a side view). The model points come from the model's default sizes, so that every site has the same point count and compiles once per size class.
 
-**Starting values and priors.** Each model starts from LocMoFitPy's own starting values: estimated from the localizations (in 3D the position, the axis and the shape; in 2D the position, and with an axis from the ROI's angle, below, a side view along it: every part's position, size and curvature, `z2` and the shares) or, where it has no estimate, the model's defaults; every quantity has its default prior and is fitted (no values are held or tied). In 2D, in an ROI whose angle has been set (by hand, from its `direction` line, or by a method: the ROI's own frame, `SiteFrame`), the axis starts in the image plane along the frame's −y, 90° clockwise from the ROI's angle in `x_nm`, `y_nm` (counterclockwise on the screen, where y points down): a line drawn along the membrane puts the cell's side there, as SMAP's LocMoFit fits of yeast endocytic sites take it (the ring at +y′, the cap toward −y′). A cap's axis points toward its apex (LocMoFitPy's default priors on a cap's κ′ and on `SpCapRing`'s `z2` state that convention), so for `SpCapRing` the line's side decides where the cap is sought: reverse the line in the ROI manager to turn it over. An ROI's angle says the site is seen from the side, so the axis is also held near the image plane, by the Watson girdle `Watson(0, 0, -1000)` (its tilt out of the plane with SD ≈ 1.3°), as the yeast fits hold it: a 2D projection hardly determines that tilt, and without it the axis turned out of the plane by up to 88° and 9 of the 20 yeast LateSites fits stopped at the iteration limit, against 3 with it (LocMoFitPy's DESIGN.md). Its turn within the plane stays free. Elsewhere (3D, an ROI never turned, a cluster, the view) the axis is estimated in 3D and starts along z in 2D. The model points are generated from the model's default sizes, not from the estimated ones, so that every site has the same number of points and the fits compile once per size class rather than once per estimated size.
+**Structures.** *model* also offers LocMoFitPy's structures (*yeast endocytic site*: a `SpCapRing` in 2D in an ROI whose angle has been set, fitted in its stages along that axis). Its values are the last stage's, `iterations` the stages' sum.
 
-**Structures.** Besides the geometric models, *model* offers LocMoFitPy's structures named for biology, each a model with its own priors and staged fit (LocMoFitPy's `run_locmofit` of a `Structure`; LocMoFit.jl's DESIGN.md, Structures named for biology). *yeast endocytic site* is a `SpCapRing` in 2D in an ROI whose angle has been set, the line drawn along the membrane: its axis is the ROI's, below, from the ring toward the cap; the ring's position and radius, the cap's apex along the axis (`z2`) and the shares start from LocMoFitPy's side-view estimate along it; the cap stays coaxial with the ring, the axis in the image plane and within about 25° of the ROI's (a Bingham density), the cap's size most probably a 40 nm half-sphere's; stage 1 holds the cap as that half-sphere and ties the two blurs, stage 2 frees everything, from stage 1's fit. A single fit of `SpCapRing` from the same start ends in a worse optimum on some crowded sites. Until version 8 this was the protocol *staged (yeast LateSites)* (from version 5; until version 6 with a middle stage that freed the cap's shape with the blurs still tied, and until version 5 from a fixed start: the ring 62.5 nm from the ROI's center on the far side from the cell, the cap's apex 182.5 nm along the axis). Its values are the last stage's, `iterations` the stages' sum and `converged` the last stage's.
+**Values.** LocMoFitPy's `flat_values`: each component's position, axis angles, shape and blur (numbered for a composite), `signal_fraction`, the shares, `loss`, `iterations`, `converged`.
 
-**Values.** Each component in the world frame: its position `x`, `y`, `z`, axis angles `theta`, `phi` (radians) shape (`r`; or `s`, `kappa`, `curvature`, `radius`, `alpha`, `area`) and blur `sigma`, with the component's number appended for a composite (`r1`, `sigma1`, `r2`, `sigma2`); then `signal_fraction`, the components' shares `w1`, `w2`, …, `loss`, `iterations` and `converged`.
-
-**Drawn over the ROI.** The fitted components are returned as overlays, which the ROI manager draws over each ROI, dotted (`outlines`): a ring as its circle, a cap as its profile through its axis and its rim, projected onto the image plane. Seen from the side, a ring and a cap's rim are lines across the axis and the profile is the cap's outline. Around each, the edge of its region widened by its blur |σ| (one standard deviation), so that the blur shows as a band. A picture only; ROIs measured before version 11 have none until measured again.
+**Drawn over the ROI.** The ROI manager draws LocMoFitPy's `outlines` over each ROI: a ring's circle, a cap's profile and rim, and each component's blur as a shaded region (a polygon), where SMAPpy draws polygons (releases after 0.7.14); in earlier ones, no blur.
 """
 
 from __future__ import annotations
@@ -38,6 +36,7 @@ import numpy as np
 from smappy import updates
 from smappy.config import config_dir
 from smappy.plugins import Context, Plot, Plugin, Result, param, register
+from smappy.roi_manager.core import OVERLAY_KINDS
 from smappy.view3d import Slab
 
 STRUCTURES = [
@@ -226,34 +225,6 @@ def point_values(model: str) -> dict[str, float]:
     }
 
 
-def flat_values(result: dict) -> dict[str, float]:
-    """A fit's result as one number per name: each component in the world frame, then the shared values."""
-    components = result["components"]
-    out = {}
-    for k, c in enumerate(components, start=1):
-        suffix = "" if len(components) == 1 else str(k)
-        for axis, value in zip("xyz", c["position"], strict=True):
-            out[f"{axis}{suffix}"] = float(value)
-        for name, value in c.items():
-            if name not in ("position", "axis"):
-                out[f"{name}{suffix}"] = float(value)
-    fraction = result["signal_fraction"]
-    out["signal_fraction"] = (
-        float("nan") if fraction is None else float(fraction)
-    )
-    if len(components) > 1:
-        out.update(
-            {
-                f"w{k}": float(w)
-                for k, w in enumerate(result["weights"], start=1)
-            }
-        )
-    out["loss"] = float(result["loss"])
-    out["iterations"] = float(result["iterations"])
-    out["converged"] = float(result["retcode"] == "Success")
-    return out
-
-
 def draw_view(
     ax, positions: np.ndarray, points: np.ndarray, i: int, j: int
 ) -> None:
@@ -278,110 +249,6 @@ def draw_view(
     ax.set_aspect("equal", adjustable="datalim")
     ax.set_xlabel("xyz"[i] + " (nm)")
     ax.set_ylabel("xyz"[j] + " (nm)")
-
-
-def outlines(components, n: int = 64) -> list[dict[str, Any]]:
-    """The fitted components as lines in the image plane (`x_nm`, `y_nm`), which the ROI manager draws over the ROI (SMAPpy's `Result.overlays`): a ring as its circle, a cap as its profile through its axis (from rim to apex to rim, in the plane of the axis and of the direction across it in the image plane) and its rim; seen from the side, a ring and a rim are lines across the axis. Then each component's blur: the edge of its region in the image plane (the ring's projected circle, the cap's profile closed by its rim) widened by its blur |σ|, one standard deviation (`blurred`). `n` points per circle and per half of a profile."""
-    out = []
-    for c in components:
-        pos, axis = (
-            np.asarray(c["position"], float),
-            np.asarray(c["axis"], float),
-        )
-        across = np.array([-axis[1], axis[0], 0.0])
-        if (
-            np.linalg.norm(across) < 1e-9
-        ):  # an axis along z: any direction across it
-            across = np.array([1.0, 0.0, 0.0])
-        e1 = across / np.linalg.norm(across)
-        e2 = np.cross(axis, e1)
-        phi = np.linspace(0.0, 2 * math.pi, n + 1)
-        if "r" in c:
-            ring = pos + c["r"] * (
-                np.outer(np.cos(phi), e1) + np.outer(np.sin(phi), e2)
-            )
-            out.append(
-                {
-                    "kind": "line",
-                    "points": ring[:, :2].tolist(),
-                    "label": "ring",
-                }
-            )
-            out.append(
-                {
-                    "kind": "line",
-                    "points": blurred(ring[:, :2], c["sigma"]).tolist(),
-                    "label": "ring's blur",
-                }
-            )
-        elif "kappa" in c:
-            # LocMoFitPy's cap (`SphericalCap.local_points`): the point at depth h ∈ [0, 2] lies s·κ′·h below the apex along the axis, s·√(h(2 − κ′²h)) from it
-            s, kappa = c["s"], c["kappa"]
-            h = np.linspace(0.0, 2.0, n + 1)
-            rho = s * np.sqrt(np.maximum(h * (2 - kappa**2 * h), 0.0))
-            depth = -s * kappa * h
-            half = pos + np.outer(depth, axis)
-            profile = np.vstack(
-                [(half - np.outer(rho, e1))[::-1], half + np.outer(rho, e1)]
-            )
-            rim = (
-                pos
-                + depth[-1] * axis
-                + rho[-1]
-                * (np.outer(np.cos(phi), e1) + np.outer(np.sin(phi), e2))
-            )
-            out.append(
-                {
-                    "kind": "line",
-                    "points": profile[:, :2].tolist(),
-                    "label": "cap",
-                }
-            )
-            out.append(
-                {
-                    "kind": "line",
-                    "points": rim[:, :2].tolist(),
-                    "label": "cap's rim",
-                }
-            )
-            out.append(
-                {
-                    "kind": "line",
-                    "points": blurred(
-                        np.vstack([profile, rim])[:, :2], c["sigma"]
-                    ).tolist(),
-                    "label": "cap's blur",
-                }
-            )
-    return out
-
-
-def blurred(points: np.ndarray, sigma: float, n: int = 32) -> np.ndarray:
-    """The edge of a convex region in the plane, given by `points` on it, widened by |`sigma`|: the convex hull of the points each surrounded by a circle of that radius (`n` points), closed. A component's region in the image plane is convex (a projected circle; a cap's profile closed by its rim, a circular segment), so this is its sum with a disc of radius |σ|."""
-    t = np.linspace(0.0, 2 * math.pi, n, endpoint=False)
-    disc = abs(sigma) * np.column_stack([np.cos(t), np.sin(t)])
-    return convex_hull((points[:, None, :] + disc[None]).reshape(-1, 2))
-
-
-def convex_hull(points: np.ndarray) -> np.ndarray:
-    """The convex hull of points in the plane, counterclockwise and closed (Andrew's monotone chain)."""
-    p = np.unique(points, axis=0)
-
-    def chain(seq):
-        h: list[np.ndarray] = []
-        for q in seq:
-            while (
-                len(h) >= 2
-                and (h[-1][0] - h[-2][0]) * (q[1] - h[-2][1])
-                - (h[-1][1] - h[-2][1]) * (q[0] - h[-2][0])
-                <= 0
-            ):
-                h.pop()
-            h.append(q)
-        return h
-
-    hull = chain(p)[:-1] + chain(p[::-1])[:-1]
-    return np.array(hull + hull[:1])
 
 
 def figure(positions: np.ndarray, points: np.ndarray) -> Plot:
@@ -456,7 +323,7 @@ class LocMoFit(Plugin):
     Settings = LocMoFitSettings
     changes_locs = False
     per_region = True
-    version = "11"  # 2: LocMoFitPy's priors on every quantity (2026-11-17); 3: the half-normal prior on the blur; 4: a blur per component (both 2026-11-29); 5: the default priors on a cap's κ′ and SpCapRing's z2, and in 2D the axis from the ROI's angle, held near the image plane; the staged yeast LateSites protocol (2026-12-02); 6: in 2D with the ROI's angle, the start estimated along the axis (a side view), also in place of the staged protocol's fixed start (2026-12-03); 7: the staged protocol in two stages, its middle stage dropped (2026-12-03); 8: at most 500 iterations by default, not 200 (2026-12-03); 9: the staged protocol becomes LocMoFitPy's structure yeast endocytic site, a choice of model (2026-12-03); 10: LocMoFitPy's start selects the localizations around their geometric median, so that a site's fit does not depend on how it is turned in the image (2026-12-04); 11: the fitted components drawn over the ROI in the ROI manager (2026-12-04)
+    version = "12"  # 12: the blur drawn as a shaded region (2026-12-07); the earlier versions are listed in LocMoFitPy's DESIGN.md (The SMAPpy plugin, versions)
 
     def run(self, ctx: Context, settings: LocMoFitSettings) -> Result:
         global _asked
@@ -522,37 +389,27 @@ class LocMoFit(Plugin):
                 **options,
             )
             stages = [result]
-        values = flat_values(result)
+        values = lmf.flat_values(result)
         values["iterations"] = float(sum(f["iterations"] for f in stages))
         points = np.asarray(result["model_points"])[:, : positions.shape[1]]
+        done = ", ".join(
+            f"{f['retcode']} after {f['iterations']} iterations"
+            for f in stages
+        )
         text = (
             f"{settings.model}, {len(positions)} localizations in {positions.shape[1]}D"
-            + (
-                ""
-                if axis is None
-                else f", axis started at {math.degrees(axis[1]):.0f}° in the image plane (the ROI's angle − 90°) and held near it"
-            )
-            + (
-                ", in stages: "
-                + ", ".join(
-                    f"stage {k} {f['retcode']} after {f['iterations']} iterations"
-                    for k, f in enumerate(stages, start=1)
-                )
-                + "; "
-                if staged
-                else f": {result['retcode']} after {result['iterations']} iterations; "
-            )
-            + ", ".join(
-                f"{k} {v:.4g}"
-                for k, v in values.items()
-                if k not in ("loss", "iterations", "converged")
-            )
+            + ("" if axis is None else ", axis from the ROI's angle")
+            + f": {done}"
         )
         return Result(
             text=text,
             plot=figure(positions, points),
             values=values,
-            overlays=outlines(result["components"]),
+            overlays=[
+                o
+                for o in lmf.outlines(result["components"])
+                if o["kind"] in OVERLAY_KINDS
+            ],
             data={"result": result},
             settings=settings,
             title=f"LocMoFit: {settings.model}",
