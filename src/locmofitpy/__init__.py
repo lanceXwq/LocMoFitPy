@@ -1,4 +1,5 @@
 from .bfgs import bfgs
+from .display import flat_values, outlines
 from .loss import log_likelihood, make_loss
 from .models import (
     Composite,
@@ -27,6 +28,8 @@ from .priors import (
 
 __all__ = [
     "run_locmofit",
+    "flat_values",
+    "outlines",
     "params_from",
     "Structure",
     "YeastEndocyticSite",
