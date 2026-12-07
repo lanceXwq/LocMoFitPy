@@ -6,7 +6,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.16" # From the oldest Python SPEC 0 supports to the latest stable (root AGENTS.md, Compatibility)
-version = "0.1.0" # A release is this version tagged vX.Y.Z (.github/workflows/release.yml)
+version = "0.2.0" # A release is this version tagged vX.Y.Z (.github/workflows/release.yml)
 dependencies = ["jax>=0.8,<1",]
 classifiers = [
   "Development Status :: 3 - Alpha",
